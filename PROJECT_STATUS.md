@@ -15,7 +15,7 @@ says so.
 | Frontend type check | `npm run typecheck` in `ui` | success |
 | Frontend bundle | `npm run build` in `ui` | success: entry 55 kB, react 152 kB, vendor 43 kB, charts 1.0 MB, graph 1.8 MB, monaco 2.8 MB plus its worker |
 | Command contract | `node scripts/check-contract.mjs` in `ui` | 17 commands, 17 invocations, no drift |
-| Installer | `makensis scripts/installer.nsi` (NSIS 3.13) | success, `dist/CodeAtlas-Setup-x64.exe` 3 832 200 bytes, SHA-256 `0ACA67F0ED9603F59C13E70CBFBE1ED84ED403D1FD1860101F04D2B5E67CD28B` |
+| Installer | `makensis scripts/installer.nsi` (NSIS 3.13) | success, `dist/CodeAtlas-Setup-x64.exe` 3 833 502 bytes, SHA-256 `4FB1326776F32667230160EB72C66F3868CD64CF97D6B2DD3231AF8D3D775FC0` |
 | CLI end to end | `cargo run -p codeatlas-cli -- index .` etc. | works on this repository: 114 files, 1434 symbols, 330 imports, 86 edges, 148 findings |
 | Formatting | `cargo fmt --all --check` | clean |
 | Lints | `cargo clippy --offline --workspace --all-targets` | clean, no warnings |
@@ -55,13 +55,14 @@ says so.
 | CLI: index, overview, architecture, search, file, impact, quality, git, ask, repos, rules, version | Done | smoke run on this repo |
 | Desktop shell with 17 commands and per-command database access | Done | release build |
 | React UI with ten screens, real data only, backend notice when the bridge is missing | Done | typecheck and bundle |
+| Desktop window rendering | The packaged and the installed executable were started and photographed: sidebar, Overview screen and empty-state card, log line `frontend: dev=false embedded=true` | The screens were not clicked through; navigation and data loading are covered by the service tests and the contract check |
 | NSIS installer, icons, checksums | Done | `dist/CodeAtlas-Setup-x64.exe` installed silently into a scratch folder (`/S /D=...`), the installed executable rendered the interface, and `uninstall.exe /S` removed the files and the `HKCU` uninstall key |
 
 ## Not verified in this environment
 
 | Item | Why | What exists instead |
 | --- | --- | --- |
-| Launching the desktop window | The packaged executable was started from the command line and photographed: the window appears with the sidebar, the Overview screen and the empty-state card, and the log reports `frontend: dev=false embedded=true` | The screens were not clicked through; navigation and data loading are covered by the service tests and the contract check |
+| Installing into `%LOCALAPPDATA%\Programs` from this terminal | The same installer completes into a workspace folder, but an ordinary child process cannot write inside `%LOCALAPPDATA%` here: the desktop application also had to fall back to its executable folder for its database and WebView2 data | Start `dist/CodeAtlas-Setup-x64.exe` from File Explorer. The installer now names the folder it cannot write and appends every attempt to `%TEMP%\codeatlas-install.log` |
 | Playwright end-to-end tests | The npm registry is unreachable, so `@playwright/test` and browsers cannot be installed | `ui/scripts/check-contract.mjs` verifies the frontend/backend command contract; the remaining UI verification is the type check and bundle |
 | Vitest + Testing Library unit tests | Same reason (`vitest`, `jsdom` and `@testing-library/*` are not in the npm cache) | The Node contract check plus Rust integration tests that cover every data shape the UI renders |
 | GitHub Actions runs | The workflows are committed but cannot be executed from this machine | Workflows are written against the same commands that were run locally |

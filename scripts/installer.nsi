@@ -24,6 +24,49 @@ ShowUninstDetails show
 BrandingText "${APP_NAME} - ${APP_TAGLINE}"
 XPStyle on
 
+; Every installer run appends to a small log so a failed install can be explained
+; without a console. Writes are optional: a locked down temp directory is ignored.
+!macro InstallLog text
+  ClearErrors
+  FileOpen $9 "$TEMP\codeatlas-install.log" a
+  ${IfNot} ${Errors}
+    FileWrite $9 "${text}$\r$\n"
+    FileClose $9
+  ${EndIf}
+!macroend
+
+; Fail with an explanation instead of NSIS' bare "Error opening file for writing".
+!macro EnsureWritableInstallDirectory
+  !insertmacro InstallLog "install directory: $INSTDIR"
+  ClearErrors
+  CreateDirectory "$INSTDIR"
+  write_retry:
+  ClearErrors
+  FileOpen $0 "$INSTDIR\.codeatlas-write-test" w
+  ${If} ${Errors}
+    !insertmacro InstallLog "failure: cannot create a file in $INSTDIR"
+    MessageBox MB_RETRYCANCEL|MB_ICONSTOP "CodeAtlas cannot write to:$\r$\n$\r$\n$INSTDIR$\r$\n$\r$\nClose CodeAtlas if it is running, then choose Retry. If this installer was started from a sandboxed or restricted terminal, run it directly from File Explorer instead.$\r$\n$\r$\nA log of the attempt is kept in $TEMP\codeatlas-install.log." IDRETRY write_retry
+    !insertmacro InstallLog "abort: the install directory is not writable"
+    Abort "CodeAtlas cannot write to $INSTDIR"
+  ${EndIf}
+  FileClose $0
+  Delete "$INSTDIR\.codeatlas-write-test"
+  !insertmacro InstallLog "write test: ok"
+  ${If} ${FileExists} "$INSTDIR\${APP_EXE}"
+    ClearErrors
+    FileOpen $0 "$INSTDIR\${APP_EXE}" a
+    ${If} ${Errors}
+      exe_retry:
+      !insertmacro InstallLog "failure: $INSTDIR\${APP_EXE} is in use"
+      MessageBox MB_RETRYCANCEL|MB_ICONSTOP "$INSTDIR\${APP_EXE} is being used by another program, most likely a running CodeAtlas.$\r$\n$\r$\nClose CodeAtlas, then choose Retry." IDRETRY exe_retry
+      !insertmacro InstallLog "abort: the executable is in use"
+      Abort "CodeAtlas is still running"
+    ${EndIf}
+    FileClose $0
+    !insertmacro InstallLog "existing executable: replaceable"
+  ${EndIf}
+!macroend
+
 VIProductVersion "0.1.0.0"
 VIAddVersionKey /LANG=1033 "ProductName" "${APP_NAME}"
 VIAddVersionKey /LANG=1033 "ProductVersion" "${APP_VERSION}"
@@ -65,14 +108,19 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "MIT OR Apache-2.0"
 !macroend
 
 Function .onInit
+  !insertmacro InstallLog "--- CodeAtlas ${APP_VERSION} installer ---"
+  !insertmacro InstallLog "localappdata=$LOCALAPPDATA temp=$TEMP"
   !insertmacro CheckWebView2
+  !insertmacro InstallLog "webview2 runtime: present"
 FunctionEnd
 
 Section "CodeAtlas" SecMain
   SectionIn RO
+  !insertmacro EnsureWritableInstallDirectory
   SetOutPath "$INSTDIR"
   SetOverwrite on
   File "${SOURCE_DIR}\target\release\${APP_EXE}"
+  !insertmacro InstallLog "copied ${APP_EXE}"
   File "..\README.md"
   File "..\LICENSE"
   File "..\src-tauri\icons\icon.ico"
@@ -91,6 +139,7 @@ Section "CodeAtlas" SecMain
   WriteRegStr HKCU "${UNINST_KEY}" "QuietUninstallString" "$INSTDIR\uninstall.exe /S"
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
+  !insertmacro InstallLog "install complete: $INSTDIR"
 SectionEnd
 
 Section "Desktop shortcut" SecDesktop

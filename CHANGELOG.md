@@ -37,6 +37,12 @@ semantic versioning.
   unresolvable Node-only `web-worker` reference from elkjs is aliased instead of left in the bundle.
 - A boot-time error in the frontend is rendered into the window with its stack trace instead of leaving a dark page.
 
+### Changed
+
+- The installer checks the install directory and any existing executable before copying, replaces NSIS' bare
+  "Error opening file for writing" with a message that names the folder, the likely running instance and the way
+  forward, and appends every attempt to `%TEMP%\codeatlas-install.log`.
+
 ### Known limitations
 
 - Structural parsing instead of full compiler front ends.
