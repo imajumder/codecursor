@@ -4,8 +4,8 @@
 
 **See the architecture behind the code.**
 
-[![CI](https://github.com/imajumder/codecursor/actions/workflows/ci.yml/badge.svg)](https://github.com/imajumder/codecursor/actions/workflows/ci.yml)
-[Latest release](https://github.com/imajumder/codecursor/releases/latest)
+[![CI](https://github.com/imajumder/repothink/actions/workflows/ci.yml/badge.svg)](https://github.com/imajumder/repothink/actions/workflows/ci.yml)
+[Latest release](https://github.com/imajumder/repothink/releases/latest)
 
 CodeCursor is a local-first developer intelligence platform for Windows. Point it at a repository and it builds a
 Repository Intelligence Graph: every file, symbol, import and dependency edge, resolved with explicit provenance.
@@ -57,11 +57,12 @@ panels and tables instead of one long column. There are no gradient textures any
 
 ## Quick start
 
-The source lives at <https://github.com/imajumder/codecursor>.
+The source lives at <https://github.com/imajumder/repothink> (the repository still carries its previous name; GitHub
+keeps the old URL redirecting if it is renamed to `codecursor`).
 
 ```powershell
-git clone https://github.com/imajumder/codecursor.git
-cd codecursor
+git clone https://github.com/imajumder/repothink.git
+cd repothink
 
 # 1. install the UI dependencies and build the frontend
 cd ui
