@@ -45,7 +45,12 @@ Settings. The palette is the documented dark theme: canvas `#0D1117`, sidebar `#
 
 ## Quick start
 
+The source lives at <https://github.com/imajumder/repothink>.
+
 ```powershell
+git clone https://github.com/imajumder/repothink.git
+cd repothink
+
 # 1. install the UI dependencies and build the frontend
 cd ui
 npm install
