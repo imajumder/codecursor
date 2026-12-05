@@ -29,6 +29,7 @@ says so.
 | Formatting | `cargo fmt --all --check` | clean |
 | Lints | `cargo clippy --offline --workspace --all-targets` | clean, no warnings |
 | GitHub Actions CI | `git push origin main` (`33534c5`) | workflow `CI` passed: Rust format, clippy and tests; frontend `npm ci`, contract, type check and bundle; desktop shell build |
+| Release artifact | download `CodeAtlas-Setup-x64.exe` from `v0.1.0`, verify SHA-256, run it | SHA-256 matches the release digest `88dbdc38…`; silent install exits 0, the installed application starts with `frontend: dev=false embedded=true` and draws the Overview of the indexed repository |
 | GitHub release | `git push origin v0.1.0` (`be8840f`) | workflow `Release` published `v0.1.0` with `CodeAtlas-Setup-x64.exe` (3.65 MB, SHA-256 `88dbdc3801aea324628cd3c6faff586254fcb5d645639f83851ba8b1064a07aa`) and `SHA256SUMS.txt` |
 
 ### Test counts per crate
