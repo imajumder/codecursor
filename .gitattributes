@@ -1,0 +1,19 @@
+# Keep the repository content identical on every platform: text files are
+# stored and checked out with LF so rustfmt and the type check agree with CI.
+* text=auto eol=lf
+
+# Windows-only scripts and installer markup keep CRLF for their own tools.
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.nsi text eol=crlf
+
+# Binaries are never converted.
+*.ico binary
+*.png binary
+*.jpg binary
+*.exe binary
+*.dll binary
+*.db binary
+*.woff binary
+*.woff2 binary
