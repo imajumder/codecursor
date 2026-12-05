@@ -1,7 +1,7 @@
 //! Application service layer.
 //!
 //! The CLI, the desktop shell and the tests all call into this crate, so every
-//! screen in CodeAtlas is backed by a single, testable implementation of the
+//! screen in CodeCursor is backed by a single, testable implementation of the
 //! repository intelligence queries.
 
 pub mod assistant;
@@ -9,21 +9,23 @@ pub mod views;
 
 use std::path::Path;
 
-use codeatlas_core::ResolutionStatus;
-use codeatlas_graph::DependencyGraph;
-use codeatlas_indexer::{index_repository as run_index, IndexOptions, IndexProgress, IndexReport};
-use codeatlas_quality::{health_score, RULES};
-use codeatlas_resolver::ResolvedImport;
-use codeatlas_scanner::CancellationToken;
-use codeatlas_search::{search as run_search, suggest as run_suggest};
-use codeatlas_storage::types::{FileFilter, SymbolRecord};
-use codeatlas_storage::Database;
+use codecursor_core::ResolutionStatus;
+use codecursor_graph::DependencyGraph;
+use codecursor_indexer::{index_repository as run_index, IndexOptions, IndexProgress, IndexReport};
+use codecursor_quality::{
+    grade, health_score, weighted_findings, weighted_per_kloc, HealthScale, RULES,
+};
+use codecursor_resolver::ResolvedImport;
+use codecursor_scanner::CancellationToken;
+use codecursor_search::{search as run_search, suggest as run_suggest};
+use codecursor_storage::types::{FileFilter, SymbolRecord};
+use codecursor_storage::Database;
 
-pub use codeatlas_ai::AiConfig;
-pub use codeatlas_graph::ImpactReport;
-pub use codeatlas_indexer::Stage;
-pub use codeatlas_search::{ParsedQuery, SearchOutcome};
-pub use codeatlas_storage::types::{
+pub use codecursor_ai::AiConfig;
+pub use codecursor_graph::ImpactReport;
+pub use codecursor_indexer::Stage;
+pub use codecursor_search::{ParsedQuery, SearchOutcome};
+pub use codecursor_storage::types::{
     CommitRecord, FileRecord, FindingRecord, IndexRun, LanguageStat, RepositoryCounts,
     RepositoryRecord,
 };
@@ -33,19 +35,19 @@ pub use views::*;
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
     #[error(transparent)]
-    Storage(#[from] codeatlas_storage::StorageError),
+    Storage(#[from] codecursor_storage::StorageError),
 
     #[error(transparent)]
-    Index(#[from] codeatlas_indexer::IndexError),
+    Index(#[from] codecursor_indexer::IndexError),
 
     #[error(transparent)]
-    Search(#[from] codeatlas_search::SearchError),
+    Search(#[from] codecursor_search::SearchError),
 
     #[error(transparent)]
-    Core(#[from] codeatlas_core::Error),
+    Core(#[from] codecursor_core::Error),
 
     #[error(transparent)]
-    Ai(#[from] codeatlas_ai::AiError),
+    Ai(#[from] codecursor_ai::AiError),
 
     #[error("cannot create the data directory: {0}")]
     Io(#[from] std::io::Error),
@@ -94,8 +96,8 @@ impl AppService {
 
     /// Register a folder as a repository without indexing it yet.
     pub fn add_repository(&self, root: impl AsRef<Path>) -> Result<RepositoryRecord> {
-        let canonical = codeatlas_scanner::validate_repository(root.as_ref())?;
-        let key = codeatlas_indexer::repository_key(&canonical);
+        let canonical = codecursor_scanner::validate_repository(root.as_ref())?;
+        let key = codecursor_indexer::repository_key(&canonical);
         let name = canonical
             .file_name()
             .map(|value| value.to_string_lossy().to_string())
@@ -141,8 +143,8 @@ impl AppService {
     }
 
     pub fn repository_by_path(&self, root: impl AsRef<Path>) -> Result<Option<RepositoryRecord>> {
-        let canonical = codeatlas_scanner::validate_repository(root.as_ref())?;
-        let key = codeatlas_indexer::repository_key(&canonical);
+        let canonical = codecursor_scanner::validate_repository(root.as_ref())?;
+        let key = codecursor_indexer::repository_key(&canonical);
         Ok(self.database.repository_by_root(&key)?)
     }
 
@@ -235,7 +237,7 @@ impl AppService {
         let repository = self.repository_summary(repository_id)?;
         let graph = self.load_graph(repository_id)?;
         let summary = self.database.finding_summary(repository_id)?;
-        let mut quality = codeatlas_quality::QualitySummary::default();
+        let mut quality = codecursor_quality::QualitySummary::default();
         for (rule_id, severity, count) in summary {
             quality.total += count;
             match severity.as_str() {
@@ -245,7 +247,7 @@ impl AppService {
             }
             *quality.by_rule.entry(rule_id).or_insert(0) += count;
         }
-        let score = health_score(&quality);
+        let health = health_score_view(&quality, &repository.counts);
         let commits = self.database.commit_count(repository_id)?;
         let git = GitHead {
             is_repository: commits > 0 || repository.repository.last_index_status.is_some(),
@@ -257,7 +259,7 @@ impl AppService {
             repository,
             graph: graph.stats(),
             quality,
-            score,
+            health,
             git,
             recent_runs: self.database.recent_runs(repository_id, 5)?,
         })
@@ -366,7 +368,7 @@ impl AppService {
             .collect();
         Ok(FileSource {
             path: path.to_string(),
-            language: codeatlas_core::Language::from_path(path)
+            language: codecursor_core::Language::from_path(path)
                 .as_str()
                 .to_string(),
             truncated: (lines.len() as u32) < total_lines,
@@ -397,9 +399,10 @@ impl AppService {
     }
 
     pub fn quality(&self, repository_id: i64) -> Result<QualityView> {
+        let counts = self.counts(repository_id)?;
         let findings: Vec<FindingRecord> = self.database.findings(repository_id, None)?;
         let rows = self.database.finding_summary(repository_id)?;
-        let mut summary = codeatlas_quality::QualitySummary::default();
+        let mut summary = codecursor_quality::QualitySummary::default();
         for (rule_id, severity, count) in rows {
             summary.total += count;
             match severity.as_str() {
@@ -410,7 +413,7 @@ impl AppService {
             *summary.by_rule.entry(rule_id).or_insert(0) += count;
         }
         Ok(QualityView {
-            score: health_score(&summary),
+            health: health_score_view(&summary, &counts),
             summary,
             findings,
             rules: RULES.to_vec(),
@@ -473,5 +476,22 @@ impl AppService {
             serde_json::to_string(config).map_err(|error| AppError::Invalid(error.to_string()))?;
         self.database.set_setting("ai.config", &encoded)?;
         Ok(())
+    }
+}
+
+/// Pairs a score with the evidence a reader needs to judge it.
+fn health_score_view(
+    summary: &codecursor_quality::QualitySummary,
+    counts: &RepositoryCounts,
+) -> HealthScore {
+    let scale = HealthScale::new(counts.files, counts.total_lines);
+    let score = health_score(summary, scale);
+    HealthScore {
+        score,
+        grade: grade(score).to_string(),
+        weighted: weighted_findings(summary),
+        per_kloc: weighted_per_kloc(summary, scale),
+        files: counts.files,
+        lines: counts.total_lines,
     }
 }

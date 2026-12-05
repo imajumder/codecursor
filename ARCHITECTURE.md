@@ -1,26 +1,26 @@
 # Architecture
 
-CodeAtlas is a Rust workspace with one React frontend and three entry points (desktop, CLI, tests) that all share the
+CodeCursor is a Rust workspace with one React frontend and three entry points (desktop, CLI, tests) that all share the
 same service layer.
 
 ## Workspace layout
 
 | Crate | Responsibility |
 | --- | --- |
-| `codeatlas-core` | Domain types: languages, scan settings, parse status, resolution status, symbol and edge kinds, error type |
-| `codeatlas-sqlite` | Minimal safe wrapper over the Windows `winsqlite3` library: connection, statements, rows, transactions |
-| `codeatlas-scanner` | Directory walk, exclude rules, gitignore matching, binary detection, hashing, line counting, cancellation |
-| `codeatlas-language` | Structural analysers producing symbols, imports, exports, calls and inheritance references per language |
-| `codeatlas-resolver` | Turns import specifiers into file targets with a resolution status and provenance detail |
-| `codeatlas-graph` | Dependency graph, cycles, impact, neighbourhoods, hub and entry point detection, snapshots |
-| `codeatlas-storage` | Schema, migrations, writes of whole snapshots, reads for every screen, FTS5 search |
-| `codeatlas-search` | Query parsing (kind:, lang:, path:) and ranking on top of the storage search |
-| `codeatlas-gitintel` | Git history extraction through the git CLI, with parsing of numstat and name status output |
-| `codeatlas-quality` | Rule definitions and evaluation, health score |
-| `codeatlas-indexer` | Orchestrates a full run: scan, parse, resolve, graph, git, quality, persist, report |
-| `codeatlas-ai` | HTTP transport, provider configuration, grounded context bundle and offline answers |
-| `codeatlas-app` | Service layer: every query the UI and the CLI need, as plain Rust functions |
-| `codeatlas-cli` | `codeatlas` binary |
+| `codecursor-core` | Domain types: languages, scan settings, parse status, resolution status, symbol and edge kinds, error type |
+| `codecursor-sqlite` | Minimal safe wrapper over the Windows `winsqlite3` library: connection, statements, rows, transactions |
+| `codecursor-scanner` | Directory walk, exclude rules, gitignore matching, binary detection, hashing, line counting, cancellation |
+| `codecursor-language` | Structural analysers producing symbols, imports, exports, calls and inheritance references per language |
+| `codecursor-resolver` | Turns import specifiers into file targets with a resolution status and provenance detail |
+| `codecursor-graph` | Dependency graph, cycles, impact, neighbourhoods, hub and entry point detection, snapshots |
+| `codecursor-storage` | Schema, migrations, writes of whole snapshots, reads for every screen, FTS5 search |
+| `codecursor-search` | Query parsing (kind:, lang:, path:) and ranking on top of the storage search |
+| `codecursor-gitintel` | Git history extraction through the git CLI, with parsing of numstat and name status output |
+| `codecursor-quality` | Rule definitions and evaluation, health score |
+| `codecursor-indexer` | Orchestrates a full run: scan, parse, resolve, graph, git, quality, persist, report |
+| `codecursor-ai` | HTTP transport, provider configuration, grounded context bundle and offline answers |
+| `codecursor-app` | Service layer: every query the UI and the CLI need, as plain Rust functions |
+| `codecursor-cli` | `codecursor` binary |
 | `src-tauri` | Tauri commands, window and bundling configuration |
 | `ui` | React 18 + TypeScript + Vite frontend |
 
@@ -62,7 +62,7 @@ SQLite schema version 1:
 - `app_settings` - key/value settings, including the assistant configuration as JSON
 - `search_index` - FTS5 virtual table over files, symbols and imports
 
-Every read the UI performs is expressed as a query in `codeatlas-storage/src/read.rs`; there is no second source of
+Every read the UI performs is expressed as a query in `codecursor-storage/src/read.rs`; there is no second source of
 truth and no mock data path.
 
 ## Provenance
@@ -80,7 +80,11 @@ Nothing is inferred silently:
 - **Impact**: breadth first traversal over incoming edges with a depth limit, grouping files by depth.
 - **Neighbourhood and hubs**: degree driven selections computed from the adjacency lists.
 - **Search ranking**: exact name, then prefix, then contains, then path contains, with a small bonus for symbols.
-- **Health score**: 100 - (errors * 4 + warnings * 2 + infos * 1), clamped to 0..100.
+- **Health score**: findings are weighted (error x4, warning x2, info x1) and divided by the size of the repository in
+  thousands of lines, so the same count of findings costs more in a small code base than in a large one. Density is
+  mapped through an exponential decay, `score = 100 * exp(-(weighted / (kloc + 2)) / 55)`, clamped to 0..100, with
+  grades A-D at 90/80/70/60 and E above 40. The score therefore stays meaningful at both ends of the scale: a clean
+  repository scores 100 and a flood of findings asymptotically approaches 0 instead of clipping to it.
 
 ## Quality rules
 
@@ -113,12 +117,25 @@ keeps the documented behaviour:
 
 ## Frontend
 
-The React application is a single page with ten views. TanStack Query owns server state, Zustand owns the selected
-repository, view and file, the architecture view renders with Cytoscape plus the ELK layered layout, charts use
-ECharts and the source viewer uses Monaco, bundled from the local `monaco-editor` package with its worker so file
-viewing works offline (the default `@monaco-editor/react` behaviour would fetch it from a CDN). Vendor libraries are
-split into separate chunks (monaco, graph, charts, react), leaving the application entry at roughly 55 kB. Every
-command the UI calls is declared in `ui/src/api.ts` with the exact
-shape the Rust side serialises; when the Tauri bridge is missing (for example a plain browser tab) the UI shows a
-backend notice instead of substituting sample data.
+The React application is a single page with ten views behind a collapsible sidebar. TanStack Query owns server state,
+Zustand owns the theme, the sidebar state, the selected repository, view and file. The architecture view renders with
+Cytoscape in three layouts (force directed *Nerve*, concentric *Rings*, layered *Flow*), charts use ECharts and the
+source viewer uses Monaco, bundled from the local `monaco-editor` package with its worker so file viewing works
+offline (the default `@monaco-editor/react` behaviour would fetch it from a CDN). Vendor libraries are split into
+separate chunks (monaco, graph, charts, react), leaving the application entry at roughly 55 kB. Every command the UI
+calls is declared in `ui/src/api.ts` with the exact shape the Rust side serialises; when the Tauri bridge is missing
+(for example a plain browser tab) the UI shows a backend notice instead of substituting sample data.
+
+## Design system
+
+Colour, radius and motion are expressed once, as CSS custom properties holding bare HSL triples
+(`--canvas: 220 22% 7%`). Tailwind maps them to semantic utilities (`bg-canvas`, `text-muted`, `border-line`), and
+`ui/src/theme.ts` converts the same triples to `rgb()`/`rgba()` for canvas renderers, because ECharts and Cytoscape
+cannot resolve `var()` inside a colour string. A light palette is selected by `[data-theme="light"]` on the root
+element, which is why both themes keep identical layout, contrast ratios and chart series colours.
+
+Surfaces are flat: 1 px borders, no gradients, no shadows larger than one pixel of separation. Motion is limited to a
+short fade-and-rise when a view changes, 150-200 ms colour transitions on hover, and an animated camera move in the
+graph. Density is deliberate (11 px uppercase eyebrows, monospace numerals, tabular figures) so that counters, paths
+and line numbers line up across panels.
 

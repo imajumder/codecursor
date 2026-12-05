@@ -1,6 +1,6 @@
-use codeatlas_search::{parse_query, search, suggest};
-use codeatlas_storage::types::{IndexPayload, IndexedFile, IndexedSymbol, SearchRow};
-use codeatlas_storage::Database;
+use codecursor_search::{parse_query, search, suggest};
+use codecursor_storage::types::{IndexPayload, IndexedFile, IndexedSymbol, SearchRow};
+use codecursor_storage::Database;
 
 fn file(path: &str, language: &str) -> IndexedFile {
     IndexedFile {

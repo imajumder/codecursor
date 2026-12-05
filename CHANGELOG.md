@@ -1,11 +1,42 @@
 # Changelog
 
-All notable changes to CodeAtlas are documented here. The format follows Keep a Changelog and the project uses
+All notable changes to CodeCursor are documented here. The format follows Keep a Changelog and the project uses
 semantic versioning.
 
 ## [Unreleased]
 
 Nothing yet.
+
+## [0.2.0] - 2026-12-06
+
+### Changed
+
+- Renamed the product, the crates, the binaries, the bundle identifier and the data directory from CodeAtlas to
+  CodeCursor.
+- An index database written under the previous release name is copied into the new location on first start, so an
+  upgrade keeps the repositories that were already indexed.
+- Rebuilt the interface on one set of design tokens with a dark and a light theme, and removed every gradient and
+  every decorative block that carried no information.
+- Restructured the screens away from a single vertical column: horizontal metric ribbons, tabbed panels, tables and
+  horizontally scrolled run cards.
+- The layered graph layout uses the `breadthfirst` layout from Cytoscape core instead of `cytoscape-elk`; the graph
+  chunk drops from 1.8 MB to 379 kB and the layout is guaranteed to fit the canvas.
+
+### Added
+
+- Collapsible sidebar that keeps icons only, with the collapsed state remembered, plus a command palette on `Ctrl+K`.
+- Theme toggle in the sidebar and in Settings, remembered per machine.
+- Screen transitions, hover states and a reduced motion fallback.
+- Architecture view: force, concentric and layered layouts, nodes sized by degree, hover labels, neighbour dimming,
+  path search, language filter, zoom controls, an inspector listing dependents and dependencies, and a cycle list.
+- Quality view: score band with a letter grade, weighted finding mix, findings per thousand lines, a filterable
+  findings table that opens the file in the explorer, and a rule catalogue.
+
+### Fixed
+
+- The quality health score is a density now, not a fixed subtraction per finding. A real repository (183 files,
+  32 877 lines, 344 findings) reported 0 before; it reports a score between 50 and 85 with a grade now, and a small
+  tree with three information findings is no longer judged as severely as a large one.
 
 ## [0.1.0] - 2026-12-05
 
@@ -26,7 +57,7 @@ Nothing yet.
 - Tauri 2 desktop shell with seventeen commands covering every screen.
 - React frontend with Overview, Architecture, Explorer, Search, Impact Analysis, Git Intelligence, Quality,
   AI Assistant, Documentation and Settings screens.
-- `codeatlas` CLI with index, overview, architecture, search, file, impact, quality, git, ask, repos, rules and version.
+- `codecursor` CLI with index, overview, architecture, search, file, impact, quality, git, ask, repos, rules and version.
 - NSIS bundling configuration and application icons.
 - `scripts/install.ps1`, which installs, uninstalls and registers the application for the current user without
   NSIS, for machines and shells where the setup cannot write to `%LOCALAPPDATA%`.
@@ -37,7 +68,7 @@ Nothing yet.
   frontend instead of requesting `http://localhost:1420` and showing a connection error.
 - The main window is created explicitly with a writable WebView2 data directory, falling back through
   `%LOCALAPPDATA%`, the executable folder and the temp directory instead of failing the setup hook.
-- Startup problems are written to `codeatlas-startup.log` in three locations, mirrored to stderr and, when fatal,
+- Startup problems are written to `codecursor-startup.log` in three locations, mirrored to stderr and, when fatal,
   raised in a message box, so a GUI build can no longer fail silently.
 - Monaco is loaded on demand, which keeps a failure inside the editor from blanking the whole window, and the
   unresolvable Node-only `web-worker` reference from elkjs is aliased instead of left in the bundle.
@@ -58,7 +89,7 @@ Nothing yet.
   Windows runner and this working tree format identically.
 - The installer checks the install directory and any existing executable before copying, replaces NSIS' bare
   "Error opening file for writing" with a message that names the folder, the likely running instance and the way
-  forward, and appends every attempt to `%TEMP%\codeatlas-install.log`.
+  forward, and appends every attempt to `%TEMP%\codecursor-install.log`.
 
 ### Known limitations
 

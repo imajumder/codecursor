@@ -124,11 +124,20 @@ export interface IndexRun {
   settings_json: string;
 }
 
+export interface HealthScore {
+  score: number;
+  grade: string;
+  weighted: number;
+  per_kloc: number;
+  files: number;
+  lines: number;
+}
+
 export interface Overview {
   repository: RepositorySummary;
   graph: GraphStats;
   quality: QualitySummary;
-  score: number;
+  health: HealthScore;
   git: GitHead;
   recent_runs: IndexRun[];
 }
@@ -231,7 +240,7 @@ export interface RuleDefinition {
 }
 
 export interface QualityView {
-  score: number;
+  health: HealthScore;
   summary: QualitySummary;
   findings: FindingRecord[];
   rules: RuleDefinition[];
@@ -336,7 +345,7 @@ const internals = (window as unknown as { __TAURI_INTERNALS__?: TauriInternals }
 export const backendAvailable = Boolean(internals && typeof internals.invoke === "function");
 
 export const BACKEND_HINT =
-  "The CodeAtlas desktop backend is not connected. Start the app with the Tauri shell (cargo tauri dev) or use the codeatlas CLI for the same data.";
+  "The CodeCursor desktop backend is not connected. Start the app with the Tauri shell (cargo tauri dev) or use the codecursor CLI for the same data.";
 
 async function invoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
   if (!internals) {

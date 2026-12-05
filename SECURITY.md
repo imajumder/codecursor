@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-CodeAtlas is pre-1.0. Security fixes are applied to the latest release only.
+CodeCursor is pre-1.0. Security fixes are applied to the latest release only.
 
 ## Reporting a vulnerability
 
@@ -12,11 +12,11 @@ reproduction if you have one. You can expect an acknowledgement within five work
 
 ## Design properties that matter for security
 
-**Local first.** CodeAtlas has no server component. It never sends data anywhere unless you explicitly enable an AI
+**Local first.** CodeCursor has no server component. It never sends data anywhere unless you explicitly enable an AI
 provider, and the only network traffic it can make is an HTTP request to the base URL you configure. There is no
 telemetry, no crash reporting and no update check.
 
-**Read-only repository access.** CodeAtlas never writes to the analysed repository. The scanner reads file metadata and
+**Read-only repository access.** CodeCursor never writes to the analysed repository. The scanner reads file metadata and
 contents; the git integration runs the git executable with a fixed argument list and only read-only commands (`log`).
 
 **Constrained command execution.** The git integration spawns `git` directly with an argument vector, never through a

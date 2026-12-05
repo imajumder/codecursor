@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use codeatlas_core::{Error, Language, Result};
+use codecursor_core::{Error, Language, Result};
 use serde::{Deserialize, Serialize};
 
 pub use walk::{scan_repository, ScanProgress, ScanStats, ScanWarning, ScannedFile};

@@ -2,7 +2,7 @@
 //!
 //! History is collected by invoking the installed git executable with fixed
 //! argument arrays (never a shell), which keeps Windows quoting out of the
-//! picture and means CodeAtlas works with any git version the user already has.
+//! picture and means CodeCursor works with any git version the user already has.
 //! When git is missing or the folder is not a repository the result is an empty
 //! history plus a clear diagnostic, never fabricated data.
 

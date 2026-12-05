@@ -10,7 +10,7 @@
 //! Known gaps: no type inference, no JSX element analysis, no control-flow
 //! awareness, and template literal interpolations are not traversed.
 
-use codeatlas_core::{Language, ParseStatus, SymbolKind};
+use codecursor_core::{Language, ParseStatus, SymbolKind};
 
 use crate::token::{tokenize, unquote, LexMode, Token, TokenKind};
 use crate::{

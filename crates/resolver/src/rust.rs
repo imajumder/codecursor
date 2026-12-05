@@ -112,7 +112,7 @@ fn resolve_module_path(index: &ModuleIndex, path: &str) -> Attempt {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use codeatlas_core::ResolutionStatus;
+    use codecursor_core::ResolutionStatus;
 
     fn index(paths: &[&str]) -> ModuleIndex {
         ModuleIndex::build(paths.iter().map(|path| path.to_string()))

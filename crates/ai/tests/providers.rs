@@ -2,7 +2,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::mpsc;
 
-use codeatlas_ai::{
+use codecursor_ai::{
     parse_response, request_body, AiClient, AiConfig, AiError, AiProvider, ChatMessage,
 };
 
@@ -127,7 +127,7 @@ fn refuses_disabled_and_https_configurations() {
     let client = AiClient::new(config).expect("client");
     let error = client.complete(&messages()).expect_err("https refused");
     match error {
-        AiError::Transport(codeatlas_ai::HttpError::TlsUnsupported(_)) => {}
+        AiError::Transport(codecursor_ai::HttpError::TlsUnsupported(_)) => {}
         other => panic!("unexpected error: {}", other),
     }
 

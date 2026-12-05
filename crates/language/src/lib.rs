@@ -1,6 +1,6 @@
-//! Structural parsing for the languages CodeAtlas analyzes.
+//! Structural parsing for the languages CodeCursor analyzes.
 //!
-//! CodeAtlas uses a hand written structural analyzer rather than a full
+//! CodeCursor uses a hand written structural analyzer rather than a full
 //! compiler grammar. Every declaration, import, export and call it reports is
 //! derived from real tokens in the file; nothing is inferred from file names.
 //!
@@ -18,7 +18,7 @@ pub mod python;
 pub mod rust;
 pub mod token;
 
-use codeatlas_core::{Language, ParseStatus, SymbolKind};
+use codecursor_core::{Language, ParseStatus, SymbolKind};
 use serde::{Deserialize, Serialize};
 
 pub use token::{Token, TokenKind};

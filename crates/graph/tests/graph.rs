@@ -1,6 +1,6 @@
-use codeatlas_core::ResolutionStatus;
-use codeatlas_graph::DependencyGraph;
-use codeatlas_resolver::ResolvedImport;
+use codecursor_core::ResolutionStatus;
+use codecursor_graph::DependencyGraph;
+use codecursor_resolver::ResolvedImport;
 
 fn import(importer: &str, target: &str, line: u32) -> ResolvedImport {
     ResolvedImport {

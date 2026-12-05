@@ -1,11 +1,11 @@
 use std::path::Path;
 use std::process::Command;
 
-use codeatlas_ai::AiConfig;
-use codeatlas_app::AppService;
-use codeatlas_indexer::IndexOptions;
-use codeatlas_scanner::CancellationToken;
-use codeatlas_storage::types::FileFilter;
+use codecursor_ai::AiConfig;
+use codecursor_app::AppService;
+use codecursor_indexer::IndexOptions;
+use codecursor_scanner::CancellationToken;
+use codecursor_storage::types::FileFilter;
 use tempfile::TempDir;
 
 fn write(root: &Path, relative: &str, contents: &str) {
@@ -85,7 +85,8 @@ fn exposes_overview_architecture_and_files() {
     assert_eq!(overview.repository.counts.files, 4);
     assert_eq!(overview.repository.cycles, 1);
     assert_eq!(overview.graph.cycles, 1);
-    assert!(overview.score <= 100);
+    assert!(overview.health.score <= 100);
+    assert!("ABCDF".contains(overview.health.grade.chars().next().unwrap()));
     assert!(!overview.recent_runs.is_empty());
 
     let architecture = service
@@ -200,7 +201,9 @@ fn resolves_repositories_and_reports_empty_indexes() {
 
     let overview = service.overview(record.id).expect("overview");
     assert_eq!(overview.repository.counts.files, 0);
-    assert_eq!(overview.score, 100);
+    assert_eq!(overview.health.score, 100);
+    assert_eq!(overview.health.grade, "A");
+    assert_eq!(overview.health.weighted, 0);
     assert!(service.latest_run(record.id).expect("run").is_none());
 
     service.remove_repository(record.id).expect("removed");

@@ -1,12 +1,12 @@
 [package]
-name = "codeatlas-search"
+name = "codecursor-search"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Full text search over the CodeAtlas index with filters and ranking"
+description = "Full text search over the CodeCursor index with filters and ranking"
 
 [dependencies]
-codeatlas-storage = { workspace = true }
+codecursor-storage = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 

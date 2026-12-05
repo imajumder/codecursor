@@ -1,20 +1,20 @@
 [package]
-name = "codeatlas-app"
+name = "codecursor-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Application service layer shared by the CLI and the desktop UI"
 
 [dependencies]
-codeatlas-core = { workspace = true }
-codeatlas-scanner = { workspace = true }
-codeatlas-indexer = { workspace = true }
-codeatlas-graph = { workspace = true }
-codeatlas-quality = { workspace = true }
-codeatlas-search = { workspace = true }
-codeatlas-storage = { workspace = true }
-codeatlas-resolver = { workspace = true }
-codeatlas-ai = { workspace = true }
+codecursor-core = { workspace = true }
+codecursor-scanner = { workspace = true }
+codecursor-indexer = { workspace = true }
+codecursor-graph = { workspace = true }
+codecursor-quality = { workspace = true }
+codecursor-search = { workspace = true }
+codecursor-storage = { workspace = true }
+codecursor-resolver = { workspace = true }
+codecursor-ai = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

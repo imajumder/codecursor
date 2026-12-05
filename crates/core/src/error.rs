@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-/// Errors surfaced by CodeAtlas subsystems.
+/// Errors surfaced by CodeCursor subsystems.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("invalid input: {0}")]

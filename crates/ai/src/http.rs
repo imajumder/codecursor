@@ -1,6 +1,6 @@
 //! Minimal HTTP/1.1 client used to reach local model servers.
 //!
-//! CodeAtlas talks to Ollama, LM Studio, llama.cpp and any other OpenAI
+//! CodeCursor talks to Ollama, LM Studio, llama.cpp and any other OpenAI
 //! compatible server that listens on plain HTTP. Only plain HTTP is supported:
 //! TLS termination requires a TLS stack that is not available in this build, so
 //! https base URLs are rejected with an explicit error instead of silently

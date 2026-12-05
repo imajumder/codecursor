@@ -3,9 +3,9 @@
 //! These are the only shapes the CLI and the Tauri commands serialise, so the
 //! frontend always receives data that came straight out of the index.
 
-use codeatlas_graph::{Cycle, GraphSnapshot, GraphStats, ImpactReport, SnapshotNode};
-use codeatlas_quality::{QualitySummary, RuleDefinition};
-use codeatlas_storage::types::{
+use codecursor_graph::{Cycle, GraphSnapshot, GraphStats, ImpactReport, SnapshotNode};
+use codecursor_quality::{QualitySummary, RuleDefinition};
+use codecursor_storage::types::{
     CoChange, CommitRecord, FileRecord, FindingRecord, HotFile, ImportRecord, IndexRun,
     LanguageStat, RepositoryCounts, RepositoryRecord, SymbolRecord,
 };
@@ -28,6 +28,17 @@ pub struct ParseStatusCount {
     pub files: u32,
 }
 
+/// Health score with the evidence behind it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HealthScore {
+    pub score: u32,
+    pub grade: String,
+    pub weighted: u32,
+    pub per_kloc: f64,
+    pub files: u32,
+    pub lines: u64,
+}
+
 /// Git pointers stored with the run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitHead {
@@ -43,7 +54,7 @@ pub struct Overview {
     pub repository: RepositorySummary,
     pub graph: GraphStats,
     pub quality: QualitySummary,
-    pub score: u32,
+    pub health: HealthScore,
     pub git: GitHead,
     pub recent_runs: Vec<IndexRun>,
 }
@@ -81,9 +92,9 @@ pub struct FileDetail {
 /// Quality screen payload.
 ///
 /// Rules use static string ids, so this payload is serialise-only.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct QualityView {
-    pub score: u32,
+    pub health: HealthScore,
     pub summary: QualitySummary,
     pub findings: Vec<FindingRecord>,
     pub rules: Vec<RuleDefinition>,

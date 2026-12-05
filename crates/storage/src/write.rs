@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use codeatlas_sqlite::Value;
+use codecursor_sqlite::Value;
 
 use crate::types::{IndexPayload, IndexRun, IndexRunCounters, IndexedCommit, IndexedFinding};
 use crate::{now, Database, Result, StorageError};
@@ -234,7 +234,7 @@ impl Database {
 
     fn store_findings_in(
         &self,
-        connection: &codeatlas_sqlite::Connection,
+        connection: &codecursor_sqlite::Connection,
         repository_id: i64,
         findings: &[IndexedFinding],
     ) -> Result<usize> {
@@ -329,7 +329,7 @@ impl Database {
     }
 }
 
-fn map_run(row: &codeatlas_sqlite::Row) -> codeatlas_sqlite::Result<IndexRun> {
+fn map_run(row: &codecursor_sqlite::Row) -> codecursor_sqlite::Result<IndexRun> {
     Ok(IndexRun {
         id: row.int(0)?,
         repository_id: row.int(1)?,

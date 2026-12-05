@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use codeatlas_gitintel::{inspect, GitError};
+use codecursor_gitintel::{inspect, GitError};
 use tempfile::TempDir;
 
 fn git(root: &Path, arguments: &[&str]) {

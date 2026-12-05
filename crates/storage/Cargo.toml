@@ -1,12 +1,12 @@
 [package]
-name = "codeatlas-storage"
+name = "codecursor-storage"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "SQLite persistence for CodeAtlas on the Windows system SQLite"
+description = "SQLite persistence for CodeCursor on the Windows system SQLite"
 
 [dependencies]
-codeatlas-sqlite = { workspace = true }
+codecursor-sqlite = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

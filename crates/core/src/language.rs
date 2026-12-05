@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// A language CodeAtlas can classify a file as.
+/// A language CodeCursor can classify a file as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Language {
@@ -131,7 +131,7 @@ impl Language {
         }
     }
 
-    /// Whether CodeAtlas runs structural analysis on this language today.
+    /// Whether CodeCursor runs structural analysis on this language today.
     ///
     /// This is intentionally explicit: unsupported languages are still listed,
     /// counted and searchable, but no symbols are invented for them.

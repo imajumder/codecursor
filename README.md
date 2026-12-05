@@ -1,13 +1,13 @@
 <img src="src-tauri/icons/icon.svg" width="72" height="72" alt="">
 
-# CodeAtlas
+# CodeCursor
 
 **See the architecture behind the code.**
 
-[![CI](https://github.com/imajumder/repothink/actions/workflows/ci.yml/badge.svg)](https://github.com/imajumder/repothink/actions/workflows/ci.yml)
-[Latest release](https://github.com/imajumder/repothink/releases/latest)
+[![CI](https://github.com/imajumder/codecursor/actions/workflows/ci.yml/badge.svg)](https://github.com/imajumder/codecursor/actions/workflows/ci.yml)
+[Latest release](https://github.com/imajumder/codecursor/releases/latest)
 
-CodeAtlas is a local-first developer intelligence platform for Windows. Point it at a repository and it builds a
+CodeCursor is a local-first developer intelligence platform for Windows. Point it at a repository and it builds a
 Repository Intelligence Graph: every file, symbol, import and dependency edge, resolved with explicit provenance.
 The desktop application, the command line interface and the test suite all read the same index database, so the
 numbers you see in the UI are the numbers the analysers computed.
@@ -26,18 +26,27 @@ numbers you see in the UI are the numbers the analysers computed.
 | Parsing | Structural token based analysers for TypeScript, TSX, JavaScript, JSX, Python, Rust, JSON, CSS, SCSS, HTML, Markdown, Shell, TOML, YAML and SQL |
 | Import resolution | Resolves relative files, index files, aliases, Rust modules, Python packages and workspace crates; classifies each import as resolved, partially resolved, unresolved, external or ambiguous |
 | Repository Intelligence Graph | Path based dependency graph with cycles (strongly connected components), hubs, entry points, isolated files and neighbourhood queries |
-| Architecture view | Interactive graph rendered with Cytoscape and an ELK layered layout, coloured by language, sized by dependents, cycle members highlighted |
+| Architecture view | Interactive dependency graph rendered with Cytoscape: three layouts (force, concentric, layered), nodes sized by degree, neighbours highlighted on selection, inline inspector with dependents and dependencies, double-click opens the file |
 | Impact analysis | Direct and transitive dependents of a file, grouped by depth, with the cycles a change could travel through |
 | Search | SQLite FTS5 index over files, symbols and imports with `kind:`, `lang:` and `path:` filters and prefix matching |
 | Git intelligence | Commits, per file churn, hotspots, co-change pairs and author counts read from the git CLI |
-| Quality | Eleven rules evaluated against indexed facts, aggregated into a health score |
+| Quality | Eleven rules evaluated against indexed facts, aggregated into a density based health score with a letter grade and the evidence behind it |
 | AI assistant | Answers grounded in a context bundle built from the index; uses a configured model provider or answers from the index alone and says which |
 
 ## Screens
 
-Overview, Architecture, Explorer, Search, Impact Analysis, Git Intelligence, Quality, AI Assistant, Documentation and
-Settings. The palette is the documented dark theme: canvas `#0D1117`, sidebar `#121923`, cards `#182230`, primary
-`#3B82F6`, secondary `#8B5CF6`, success `#22C55E`, warning `#F59E0B`, error `#EF4444`.
+Overview, Architecture, Quality, Impact, Explorer, Search, Git history, Assistant, Documentation and Settings.
+
+The interface is built from one set of design tokens with a dark and a light theme; every chart, the graph and the
+code view read the same tokens, so switching the theme never leaves a panel unreadable. The sidebar collapses to
+icons (state is remembered), screens cross-fade in, and long reports are laid out as horizontal ribbons, tabbed
+panels and tables instead of one long column. There are no gradient textures anywhere.
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+K` | Command palette: jump to any screen |
+| `Ctrl+B` | Collapse or expand the sidebar |
+| `Enter` | Open the highlighted file in the explorer (from a findings row) |
 
 ## Requirements
 
@@ -48,11 +57,11 @@ Settings. The palette is the documented dark theme: canvas `#0D1117`, sidebar `#
 
 ## Quick start
 
-The source lives at <https://github.com/imajumder/repothink>.
+The source lives at <https://github.com/imajumder/codecursor>.
 
 ```powershell
-git clone https://github.com/imajumder/repothink.git
-cd repothink
+git clone https://github.com/imajumder/codecursor.git
+cd codecursor
 
 # 1. install the UI dependencies and build the frontend
 cd ui
@@ -66,37 +75,38 @@ cd ..
 
 To install the application for the current user without the setup (program files, Start Menu entry and an entry in
 Add or remove programs), run `scripts\install.ps1`; `scripts\install.ps1 -Uninstall` reverses it. Run the NSIS setup
-`dist\CodeAtlas-Setup-x64.exe` from outside this project folder, for example after copying it to the desktop.
+`dist\CodeCursor-Setup-x64.exe` from outside this project folder, for example after copying it to the desktop.
 
 `run.ps1` builds when the executable is missing and then starts it. For a hot reload session use `.\dev.ps1`, which
 starts Vite on port 1420 in the background and runs the debug shell against it; a debug build on its own loads
 `http://localhost:1420` and shows a blank window if Vite is not running. The prebuilt installer is
-`dist\CodeAtlas-Setup-x64.exe`.
+`dist\CodeCursor-Setup-x64.exe`.
 
 The compiled application starts with an empty index. Add a repository folder in the header or in Settings, then
-index it. Storage locations are chosen at startup, first match wins:
+index it. A database written by the previous release name (CodeAtlas) is copied into the new location on first start,
+so an upgrade keeps the repositories that were already indexed. Storage locations are chosen at startup, first match wins:
 
-- database: `CODEATLAS_DB`, `%APPDATA%\dev.codeatlas.desktop\codeatlas.db`, `%LOCALAPPDATA%\CodeAtlas\codeatlas.db`,
+- database: `CODECURSOR_DB`, `%APPDATA%\dev.codecursor.desktop\codecursor.db`, `%LOCALAPPDATA%\CodeCursor\codecursor.db`,
   the folder that holds the executable, then a folder under the temp directory;
-- WebView2 browser data: `CODEATLAS_WEBVIEW_DATA_DIR`, `%LOCALAPPDATA%\dev.codeatlas.desktop\webview2`,
-  `%LOCALAPPDATA%\CodeAtlas\webview2`, the folder that holds the executable, then the temp directory.
+- WebView2 browser data: `CODECURSOR_WEBVIEW_DATA_DIR`, `%LOCALAPPDATA%\dev.codecursor.desktop\webview2`,
+  `%LOCALAPPDATA%\CodeCursor\webview2`, the folder that holds the executable, then the temp directory.
 
 If none of them is writable the window still opens and the reason is shown instead of data. Every startup step is
-appended to `codeatlas-startup.log` next to the executable, in `%LOCALAPPDATA%\CodeAtlas\` and in `%TEMP%`; a fatal
+appended to `codecursor-startup.log` next to the executable, in `%LOCALAPPDATA%\CodeCursor\` and in `%TEMP%`; a fatal
 failure also raises a message box naming the error and the log location.
 
 ## Command line
 
-The `codeatlas` binary exposes the same service layer without a UI:
+The `codecursor` binary exposes the same service layer without a UI:
 
 ```powershell
-cargo run --release -p codeatlas-cli -- index . 
-cargo run --release -p codeatlas-cli -- overview .
-cargo run --release -p codeatlas-cli -- search . "kind:symbol DependencyGraph"
-cargo run --release -p codeatlas-cli -- impact . crates/graph/src/lib.rs --depth 4
-cargo run --release -p codeatlas-cli -- quality . --limit 20
-cargo run --release -p codeatlas-cli -- git . --limit 20
-cargo run --release -p codeatlas-cli -- ask . "which files form dependency cycles?"
+cargo run --release -p codecursor-cli -- index . 
+cargo run --release -p codecursor-cli -- overview .
+cargo run --release -p codecursor-cli -- search . "kind:symbol DependencyGraph"
+cargo run --release -p codecursor-cli -- impact . crates/graph/src/lib.rs --depth 4
+cargo run --release -p codecursor-cli -- quality . --limit 20
+cargo run --release -p codecursor-cli -- git . --limit 20
+cargo run --release -p codecursor-cli -- ask . "which files form dependency cycles?"
 ```
 
 Add `--json` to any command for machine readable output, and `--db <path>` to use a specific database file.
@@ -136,7 +146,7 @@ These are properties of the current build, documented instead of hidden:
    HTTP; hosted endpoints need a local HTTP proxy.
 4. **Storage engine.** Persistence talks to the SQLite library shipped with Windows (`winsqlite3.dll`), including FTS5,
    through a small FFI layer.
-5. **Git history needs the git executable.** CodeAtlas runs `git` with a fixed argument list and never modifies the
+5. **Git history needs the git executable.** CodeCursor runs `git` with a fixed argument list and never modifies the
    repository.
 
 ## License

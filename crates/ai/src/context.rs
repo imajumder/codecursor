@@ -190,7 +190,7 @@ fn truncate_chars(value: &str, limit: usize) -> String {
     out.push_str("...");
     out
 }
-const SYSTEM_PROMPT: &str = "You are the CodeAtlas repository assistant. Answer using only the indexed facts in the context block. Cite file paths exactly as given. If the context does not contain the answer, say so instead of guessing.";
+const SYSTEM_PROMPT: &str = "You are the CodeCursor repository assistant. Answer using only the indexed facts in the context block. Cite file paths exactly as given. If the context does not contain the answer, say so instead of guessing.";
 
 /// Build the chat messages sent to a provider.
 pub fn build_prompt(question: &str, bundle: &ContextBundle) -> Vec<ChatMessage> {

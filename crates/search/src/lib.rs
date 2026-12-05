@@ -7,8 +7,8 @@
 
 use std::collections::BTreeSet;
 
-use codeatlas_storage::types::{FileFilter, FileRecord, SearchHit};
-use codeatlas_storage::{Database, StorageError};
+use codecursor_storage::types::{FileFilter, FileRecord, SearchHit};
+use codecursor_storage::{Database, StorageError};
 use serde::{Deserialize, Serialize};
 
 /// Result type for search operations.

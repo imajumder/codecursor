@@ -1,10 +1,10 @@
 use std::path::Path;
 use std::process::Command;
 
-use codeatlas_indexer::{index_repository, IndexOptions};
-use codeatlas_scanner::CancellationToken;
-use codeatlas_storage::types::FileFilter;
-use codeatlas_storage::Database;
+use codecursor_indexer::{index_repository, IndexOptions};
+use codecursor_scanner::CancellationToken;
+use codecursor_storage::types::FileFilter;
+use codecursor_storage::Database;
 use tempfile::TempDir;
 
 fn write(root: &Path, relative: &str, contents: &str) {

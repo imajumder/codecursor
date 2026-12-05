@@ -1,6 +1,6 @@
 //! Resolution rules for ES modules and TypeScript imports.
 
-use codeatlas_core::Language;
+use codecursor_core::Language;
 
 use crate::path::{join, parent_dir};
 use crate::{Attempt, ModuleIndex};
@@ -154,7 +154,7 @@ mod tests {
         assert_eq!(attempt.target.as_deref(), Some("src/math.ts"));
         assert_eq!(
             attempt.status,
-            Some(codeatlas_core::ResolutionStatus::Resolved)
+            Some(codecursor_core::ResolutionStatus::Resolved)
         );
     }
 
@@ -203,7 +203,7 @@ mod tests {
         assert_eq!(attempt.package.as_deref(), Some("react"));
         assert_eq!(
             attempt.status,
-            Some(codeatlas_core::ResolutionStatus::External)
+            Some(codecursor_core::ResolutionStatus::External)
         );
     }
 
@@ -218,7 +218,7 @@ mod tests {
         let attempt = resolve(&repo(), "src/index.ts", "./missing", Language::TypeScript);
         assert_eq!(
             attempt.status,
-            Some(codeatlas_core::ResolutionStatus::Unresolved)
+            Some(codecursor_core::ResolutionStatus::Unresolved)
         );
         assert!(attempt.target.is_none());
         assert!(attempt.detail.contains("no file found"));
@@ -230,7 +230,7 @@ mod tests {
         let attempt = resolve(&repo, "src/index.ts", "./thing", Language::TypeScript);
         assert_eq!(
             attempt.status,
-            Some(codeatlas_core::ResolutionStatus::Ambiguous)
+            Some(codecursor_core::ResolutionStatus::Ambiguous)
         );
         assert_eq!(attempt.candidates.len(), 2);
     }

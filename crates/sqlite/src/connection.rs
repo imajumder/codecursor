@@ -7,7 +7,7 @@ use crate::value::Value;
 use crate::SqliteError;
 
 /// A SQLite connection. Not safe to share across threads without external
-/// synchronization; CodeAtlas keeps one connection per operation.
+/// synchronization; CodeCursor keeps one connection per operation.
 pub struct Connection {
     db: *mut c_void,
     path: String,

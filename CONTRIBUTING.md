@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping improve CodeAtlas. The project is a Rust workspace plus a React frontend, and every screen is backed
+Thanks for helping improve CodeCursor. The project is a Rust workspace plus a React frontend, and every screen is backed
 by real indexed data, so contributions are expected to keep that property.
 
 ## Getting started
@@ -14,7 +14,7 @@ by real indexed data, so contributions are expected to keep that property.
 
 - **No fabricated data.** An analyser that cannot determine a fact must report `unresolved`, `partial`, `unsupported`
   or a diagnostic. Never guess a target, a symbol, a metric or a git record.
-- **No placeholder UI.** A screen either shows data from `codeatlas-app` or an explicit empty/loading/error state.
+- **No placeholder UI.** A screen either shows data from `codecursor-app` or an explicit empty/loading/error state.
 - **Small, verifiable increments.** Each change should compile, pass the tests and update `PROJECT_STATUS.md` when it
   changes what the product can do.
 - **Document substitutions.** If a documented dependency cannot be used, record the reason and the replacement in

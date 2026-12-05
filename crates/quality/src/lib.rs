@@ -7,10 +7,10 @@
 
 use std::collections::BTreeMap;
 
-use codeatlas_core::{Language, ParseStatus};
-use codeatlas_graph::DependencyGraph;
-use codeatlas_language::{ParsedExport, ParsedImport, ParsedSymbol};
-use codeatlas_resolver::ResolvedImport;
+use codecursor_core::{Language, ParseStatus};
+use codecursor_graph::DependencyGraph;
+use codecursor_language::{ParsedExport, ParsedImport, ParsedSymbol};
+use codecursor_resolver::ResolvedImport;
 use serde::{Deserialize, Serialize};
 
 /// Severity of a finding.
@@ -49,7 +49,7 @@ pub struct RuleDefinition {
     pub severity: Severity,
 }
 
-/// Every rule CodeAtlas evaluates.
+/// Every rule CodeCursor evaluates.
 pub const RULES: &[RuleDefinition] = &[
     RuleDefinition {
         id: "dependency-cycle",
@@ -341,7 +341,7 @@ pub fn analyze(input: &QualityInput<'_>) -> QualityReport {
 
     // Unresolved imports, reported at the import line.
     for import in input.imports {
-        if import.status == codeatlas_core::ResolutionStatus::Unresolved {
+        if import.status == codecursor_core::ResolutionStatus::Unresolved {
             findings.push(Finding::new(
                 rule("unresolved-import"),
                 &import.importer,
@@ -383,33 +383,98 @@ pub fn analyze(input: &QualityInput<'_>) -> QualityReport {
         *summary.by_rule.entry(finding.rule_id.clone()).or_insert(0) += 1;
     }
 
+    let scale = HealthScale::new(
+        input.files.len() as u32,
+        input
+            .files
+            .iter()
+            .map(|file| u64::from(file.line_count))
+            .sum(),
+    );
+
     QualityReport {
-        score: health_score(&summary),
+        score: health_score(&summary, scale),
         findings,
         summary,
         rules_evaluated: RULES.len() as u32,
     }
 }
 
-/// Deterministic health score: 100 minus weighted findings, floored at zero.
-pub fn health_score(summary: &QualitySummary) -> u32 {
-    let penalty = summary.errors as i64 * 4 + summary.warnings as i64 * 2 + summary.infos as i64;
-    (100 - penalty).clamp(0, 100) as u32
+/// Size of the repository a quality evaluation looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HealthScale {
+    pub files: u32,
+    pub lines: u64,
+}
+
+impl HealthScale {
+    pub fn new(files: u32, lines: u64) -> Self {
+        Self { files, lines }
+    }
+}
+
+/// Weighted defect load: an error weighs four times an information finding.
+pub fn weighted_findings(summary: &QualitySummary) -> u32 {
+    summary.errors * 4 + summary.warnings * 2 + summary.infos
+}
+
+/// Thousands of lines, floored so a handful of files is not divided by nearly zero.
+///
+/// When the line count is missing, assume two hundred lines per file: the ratio
+/// only needs to be stable, not exact.
+pub fn kloc(scale: HealthScale) -> f64 {
+    let thousands = if scale.lines == 0 {
+        scale.files as f64 / 5.0
+    } else {
+        scale.lines as f64 / 1000.0
+    };
+    thousands.max(0.2)
+}
+
+/// Weighted findings per thousand lines, rounded to one decimal.
+pub fn weighted_per_kloc(summary: &QualitySummary, scale: HealthScale) -> f64 {
+    (weighted_findings(summary) as f64 / kloc(scale) * 10.0).round() / 10.0
+}
+
+/// Deterministic health score between 0 and 100.
+///
+/// The penalty is a density, not a raw count: weighted findings are divided by the
+/// size of the repository and mapped through an exponential decay. Subtracting a
+/// fixed penalty per finding scored every repository above a few thousand lines as
+/// zero, which told the reader nothing about the code.
+pub fn health_score(summary: &QualitySummary, scale: HealthScale) -> u32 {
+    // The two thousand line prior keeps small repositories from being judged as
+    // strictly as large ones, where a single rule can produce many findings.
+    let density = weighted_findings(summary) as f64 / (kloc(scale) + 2.0);
+    let score = 100.0 * (-density / 55.0).exp();
+    score.round().clamp(0.0, 100.0) as u32
+}
+
+/// Letter grade for a health score.
+pub fn grade(score: u32) -> &'static str {
+    match score {
+        90..=100 => "A",
+        80..=89 => "B",
+        70..=79 => "C",
+        60..=69 => "D",
+        40..=59 => "E",
+        _ => "F",
+    }
 }
 
 fn is_callable(symbol: &ParsedSymbol) -> bool {
     matches!(
         symbol.kind,
-        codeatlas_core::SymbolKind::Function | codeatlas_core::SymbolKind::Method
+        codecursor_core::SymbolKind::Function | codecursor_core::SymbolKind::Method
     )
 }
 
 fn is_container(symbol: &ParsedSymbol) -> bool {
     matches!(
         symbol.kind,
-        codeatlas_core::SymbolKind::Class
-            | codeatlas_core::SymbolKind::Struct
-            | codeatlas_core::SymbolKind::Interface
-            | codeatlas_core::SymbolKind::Trait
+        codecursor_core::SymbolKind::Class
+            | codecursor_core::SymbolKind::Struct
+            | codecursor_core::SymbolKind::Interface
+            | codecursor_core::SymbolKind::Trait
     )
 }

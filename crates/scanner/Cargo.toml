@@ -1,5 +1,5 @@
 [package]
-name = "codeatlas-scanner"
+name = "codecursor-scanner"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,7 +9,7 @@ description = "Repository scanning, ignore rules, language detection and hashing
 tempfile = { workspace = true }
 
 [dependencies]
-codeatlas-core = { workspace = true }
+codecursor-core = { workspace = true }
 serde = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }

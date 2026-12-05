@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "CodeAtlas",
-  "version": "0.1.0",
-  "identifier": "dev.codeatlas.desktop",
+  "productName": "CodeCursor",
+  "version": "0.2.0",
+  "identifier": "dev.codecursor.desktop",
   "build": {
     "frontendDist": "../ui/dist",
     "devUrl": "http://localhost:1420",
@@ -14,7 +14,7 @@
       {
         "label": "main",
         "create": false,
-        "title": "CodeAtlas",
+        "title": "CodeCursor",
         "width": 1440,
         "height": 900,
         "minWidth": 1100,
@@ -39,10 +39,10 @@
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ],
-    "publisher": "CodeAtlas",
+    "publisher": "CodeCursor",
     "category": "DeveloperTool",
     "shortDescription": "See the architecture behind the code.",
-    "longDescription": "CodeAtlas is a local-first developer intelligence platform: it indexes a repository, builds a dependency graph, answers impact questions, evaluates quality rules and grounds an AI assistant in real indexed facts.",
+    "longDescription": "CodeCursor is a local-first developer intelligence platform: it indexes a repository, builds a dependency graph, answers impact questions, evaluates quality rules and grounds an AI assistant in real indexed facts.",
     "windows": {
       "nsis": {
         "installMode": "currentUser",

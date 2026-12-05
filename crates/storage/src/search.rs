@@ -4,7 +4,7 @@
 //! reduced to alphanumeric tokens and turned into FTS5 prefix terms, so user
 //! input can never inject FTS5 syntax.
 
-use codeatlas_sqlite::Value;
+use codecursor_sqlite::Value;
 
 use crate::{Database, Result, SearchHit};
 

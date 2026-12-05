@@ -1,6 +1,6 @@
-use codeatlas_core::{Language, ResolutionStatus};
-use codeatlas_language::analyze;
-use codeatlas_resolver::{resolve_repository, SourceModule};
+use codecursor_core::{Language, ResolutionStatus};
+use codecursor_language::analyze;
+use codecursor_resolver::{resolve_repository, SourceModule};
 
 const FILES: &[&str] = &["src/index.ts", "src/math.ts", "src/ui/Button.tsx"];
 

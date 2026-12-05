@@ -339,8 +339,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "codeatlas-ai"
-version = "0.1.0"
+name = "codecursor-ai"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -348,40 +348,40 @@ dependencies = [
 ]
 
 [[package]]
-name = "codeatlas-app"
-version = "0.1.0"
+name = "codecursor-app"
+version = "0.2.0"
 dependencies = [
- "codeatlas-ai",
- "codeatlas-core",
- "codeatlas-graph",
- "codeatlas-indexer",
- "codeatlas-quality",
- "codeatlas-resolver",
- "codeatlas-scanner",
- "codeatlas-search",
- "codeatlas-storage",
+ "codecursor-ai",
+ "codecursor-core",
+ "codecursor-graph",
+ "codecursor-indexer",
+ "codecursor-quality",
+ "codecursor-resolver",
+ "codecursor-scanner",
+ "codecursor-search",
+ "codecursor-storage",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "codeatlas-core"
-version = "0.1.0"
+name = "codecursor-core"
+version = "0.2.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "codeatlas-desktop"
-version = "0.1.0"
+name = "codecursor-desktop"
+version = "0.2.0"
 dependencies = [
- "codeatlas-app",
- "codeatlas-core",
- "codeatlas-indexer",
- "codeatlas-scanner",
- "codeatlas-storage",
+ "codecursor-app",
+ "codecursor-core",
+ "codecursor-indexer",
+ "codecursor-scanner",
+ "codecursor-storage",
  "serde",
  "serde_json",
  "tauri",
@@ -390,101 +390,101 @@ dependencies = [
 ]
 
 [[package]]
-name = "codeatlas-gitintel"
-version = "0.1.0"
+name = "codecursor-gitintel"
+version = "0.2.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "codeatlas-graph"
-version = "0.1.0"
+name = "codecursor-graph"
+version = "0.2.0"
 dependencies = [
- "codeatlas-core",
- "codeatlas-resolver",
+ "codecursor-core",
+ "codecursor-resolver",
  "serde",
 ]
 
 [[package]]
-name = "codeatlas-indexer"
-version = "0.1.0"
+name = "codecursor-indexer"
+version = "0.2.0"
 dependencies = [
- "codeatlas-core",
- "codeatlas-gitintel",
- "codeatlas-graph",
- "codeatlas-language",
- "codeatlas-quality",
- "codeatlas-resolver",
- "codeatlas-scanner",
- "codeatlas-storage",
+ "codecursor-core",
+ "codecursor-gitintel",
+ "codecursor-graph",
+ "codecursor-language",
+ "codecursor-quality",
+ "codecursor-resolver",
+ "codecursor-scanner",
+ "codecursor-storage",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "codeatlas-language"
-version = "0.1.0"
+name = "codecursor-language"
+version = "0.2.0"
 dependencies = [
- "codeatlas-core",
+ "codecursor-core",
  "serde",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "codeatlas-quality"
-version = "0.1.0"
+name = "codecursor-quality"
+version = "0.2.0"
 dependencies = [
- "codeatlas-core",
- "codeatlas-graph",
- "codeatlas-language",
- "codeatlas-resolver",
+ "codecursor-core",
+ "codecursor-graph",
+ "codecursor-language",
+ "codecursor-resolver",
  "serde",
 ]
 
 [[package]]
-name = "codeatlas-resolver"
-version = "0.1.0"
+name = "codecursor-resolver"
+version = "0.2.0"
 dependencies = [
- "codeatlas-core",
- "codeatlas-language",
+ "codecursor-core",
+ "codecursor-language",
  "serde",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "codeatlas-scanner"
-version = "0.1.0"
+name = "codecursor-scanner"
+version = "0.2.0"
 dependencies = [
- "codeatlas-core",
+ "codecursor-core",
  "serde",
  "sha2 0.10.9",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "codeatlas-search"
-version = "0.1.0"
+name = "codecursor-search"
+version = "0.2.0"
 dependencies = [
- "codeatlas-storage",
+ "codecursor-storage",
  "serde",
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "codeatlas-sqlite"
-version = "0.1.0"
+name = "codecursor-sqlite"
+version = "0.2.0"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
-name = "codeatlas-storage"
-version = "0.1.0"
+name = "codecursor-storage"
+version = "0.2.0"
 dependencies = [
  "chrono",
- "codeatlas-sqlite",
+ "codecursor-sqlite",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

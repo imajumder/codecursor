@@ -18,24 +18,24 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-codeatlas-core = { path = "crates/core" }
-codeatlas-sqlite = { path = "crates/sqlite" }
-codeatlas-scanner = { path = "crates/scanner" }
-codeatlas-language = { path = "crates/language" }
-codeatlas-resolver = { path = "crates/resolver" }
-codeatlas-graph = { path = "crates/graph" }
-codeatlas-storage = { path = "crates/storage" }
-codeatlas-search = { path = "crates/search" }
-codeatlas-gitintel = { path = "crates/gitintel" }
-codeatlas-quality = { path = "crates/quality" }
-codeatlas-indexer = { path = "crates/indexer" }
-codeatlas-ai = { path = "crates/ai" }
-codeatlas-app = { path = "crates/app" }
+codecursor-core = { path = "crates/core" }
+codecursor-sqlite = { path = "crates/sqlite" }
+codecursor-scanner = { path = "crates/scanner" }
+codecursor-language = { path = "crates/language" }
+codecursor-resolver = { path = "crates/resolver" }
+codecursor-graph = { path = "crates/graph" }
+codecursor-storage = { path = "crates/storage" }
+codecursor-search = { path = "crates/search" }
+codecursor-gitintel = { path = "crates/gitintel" }
+codecursor-quality = { path = "crates/quality" }
+codecursor-indexer = { path = "crates/indexer" }
+codecursor-ai = { path = "crates/ai" }
+codecursor-app = { path = "crates/app" }
 
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

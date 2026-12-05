@@ -9,8 +9,8 @@ pub mod algorithms;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use codeatlas_core::{Language, ResolutionStatus};
-use codeatlas_resolver::ResolvedImport;
+use codecursor_core::{Language, ResolutionStatus};
+use codecursor_resolver::ResolvedImport;
 use serde::{Deserialize, Serialize};
 
 /// One node of the repository graph.

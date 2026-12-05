@@ -1,5 +1,5 @@
 [package]
-name = "codeatlas-sqlite"
+name = "codecursor-sqlite"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

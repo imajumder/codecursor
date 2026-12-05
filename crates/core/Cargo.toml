@@ -1,9 +1,9 @@
 [package]
-name = "codeatlas-core"
+name = "codecursor-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Core domain model and shared types for CodeAtlas"
+description = "Core domain model and shared types for CodeCursor"
 
 [dependencies]
 serde = { workspace = true }

@@ -1,4 +1,4 @@
-use codeatlas_sqlite::{Connection, Value};
+use codecursor_sqlite::{Connection, Value};
 
 #[test]
 fn opens_memory_database_and_reports_version() {

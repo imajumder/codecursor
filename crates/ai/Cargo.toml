@@ -1,5 +1,5 @@
 [package]
-name = "codeatlas-ai"
+name = "codecursor-ai"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

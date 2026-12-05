@@ -1,6 +1,6 @@
 //! A focused gitignore implementation.
 //!
-//! The full gitignore specification is large; CodeAtlas implements the parts
+//! The full gitignore specification is large; CodeCursor implements the parts
 //! that matter for source scanning and documents the gaps:
 //!
 //! * patterns are matched per directory, later rules win over earlier ones

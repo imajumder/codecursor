@@ -20,5 +20,5 @@ try {
   );
 } catch (error) {
   const host = document.getElementById("root");
-  if (host) host.textContent = "CodeAtlas could not render: " + String(error);
+  if (host) host.textContent = "CodeCursor could not render: " + String(error);
 }

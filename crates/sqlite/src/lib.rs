@@ -1,13 +1,13 @@
-//! Minimal, audited SQLite bindings for CodeAtlas.
+//! Minimal, audited SQLite bindings for CodeCursor.
 //!
-//! CodeAtlas targets Windows and links against the SQLite implementation that
+//! CodeCursor targets Windows and links against the SQLite implementation that
 //! ships with the operating system (winsqlite3.dll, SQLite 3.53+ with FTS5).
 //! Using the system library keeps the installer free of a second bundled
 //! database engine and guarantees consistent SQLite semantics for the app.
 //!
 //! The wrapper only exposes what the storage layer needs: connections,
 //! parameterized statements, transactions and typed row access. Every query in
-//! CodeAtlas goes through bound parameters; string concatenation of user input
+//! CodeCursor goes through bound parameters; string concatenation of user input
 //! into SQL is never used.
 
 #![cfg(windows)]

@@ -1,4 +1,4 @@
-//! CodeAtlas command line interface.
+//! CodeCursor command line interface.
 //!
 //! Every command is a thin wrapper over the shared service layer, so the CLI and
 //! the desktop application always report the same numbers.
@@ -6,10 +6,10 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use codeatlas_app::AppService;
-use codeatlas_indexer::IndexOptions;
-use codeatlas_quality::RULES;
-use codeatlas_scanner::CancellationToken;
+use codecursor_app::AppService;
+use codecursor_indexer::IndexOptions;
+use codecursor_quality::RULES;
+use codecursor_scanner::CancellationToken;
 
 struct Args {
     command: String,
@@ -40,10 +40,12 @@ impl Default for Args {
 fn default_database_path() -> PathBuf {
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         if !local.is_empty() {
-            return PathBuf::from(local).join("CodeAtlas").join("codeatlas.db");
+            return PathBuf::from(local)
+                .join("CodeCursor")
+                .join("codecursor.db");
         }
     }
-    PathBuf::from(".codeatlas").join("codeatlas.db")
+    PathBuf::from(".codecursor").join("codecursor.db")
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -101,9 +103,9 @@ fn parse_args() -> Result<Args, String> {
 }
 
 fn print_help() {
-    println!("CodeAtlas - see the architecture behind the code");
+    println!("CodeCursor - see the architecture behind the code");
     println!();
-    println!("USAGE: codeatlas <command> [arguments] [flags]");
+    println!("USAGE: codecursor <command> [arguments] [flags]");
     println!();
     println!("COMMANDS");
     println!("  index <path>              index a repository folder");
@@ -120,7 +122,7 @@ fn print_help() {
     println!("  version                   print the version");
     println!();
     println!("FLAGS");
-    println!("  --db <path>               database file (default: %LOCALAPPDATA%/CodeAtlas/codeatlas.db)");
+    println!("  --db <path>               database file (default: %LOCALAPPDATA%/CodeCursor/codecursor.db)");
     println!("  --json                    print machine readable JSON");
     println!("  --no-git                  skip git history while indexing");
     println!("  --max-commits <n>         commit walk limit while indexing (default 200)");
@@ -143,7 +145,7 @@ fn run() -> Result<(), String> {
     let service = AppService::open(&args.db).map_err(|error| error.to_string())?;
     match args.command.as_str() {
         "version" | "--version" => {
-            println!("codeatlas {}", env!("CARGO_PKG_VERSION"));
+            println!("codecursor {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         "rules" => {
@@ -163,7 +165,7 @@ fn run() -> Result<(), String> {
                 return print_json(&repositories);
             }
             if repositories.is_empty() {
-                println!("no repositories registered; run: codeatlas index <path>");
+                println!("no repositories registered; run: codecursor index <path>");
                 return Ok(());
             }
             for summary in repositories {
@@ -269,8 +271,9 @@ fn run() -> Result<(), String> {
                 overview.graph.leaves
             );
             println!(
-                "  quality: score={} findings={} unresolved imports={} external={}",
-                overview.score,
+                "  quality: score={} grade={} findings={} unresolved imports={} external={}",
+                overview.health.score,
+                overview.health.grade,
                 overview.quality.total,
                 overview.repository.counts.unresolved_imports,
                 overview.repository.counts.external_imports
@@ -401,8 +404,9 @@ fn run() -> Result<(), String> {
                 return print_json(&view);
             }
             println!(
-                "score {} | {} findings ({} errors, {} warnings, {} infos) across {} rules",
-                view.score,
+                "score {} (grade {}) | {} findings ({} errors, {} warnings, {} infos) across {} rules",
+                view.health.score,
+                view.health.grade,
                 view.summary.total,
                 view.summary.errors,
                 view.summary.warnings,

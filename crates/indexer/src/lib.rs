@@ -1,4 +1,4 @@
-//! The CodeAtlas indexing pipeline.
+//! The CodeCursor indexing pipeline.
 //!
 //! One call walks a repository, analyzes every supported file, resolves imports,
 //! builds the dependency graph, evaluates quality rules, collects git history and
@@ -10,28 +10,28 @@ use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
-use codeatlas_core::{Language, ParseStatus, ScanSettings, SymbolKind};
-use codeatlas_gitintel::{GitError, GitIntelligence};
-use codeatlas_graph::{DependencyGraph, GraphStats};
-use codeatlas_language::ParsedFile;
-use codeatlas_quality::{analyze, FileFact, QualityInput, QualityReport, QualitySettings};
-use codeatlas_resolver::{resolve_repository, ResolutionStats, SourceModule};
-use codeatlas_scanner::{scan_repository, CancellationToken, ScanStats, ScanWarning};
-use codeatlas_storage::types::{
+use codecursor_core::{Language, ParseStatus, ScanSettings, SymbolKind};
+use codecursor_gitintel::{GitError, GitIntelligence};
+use codecursor_graph::{DependencyGraph, GraphStats};
+use codecursor_language::ParsedFile;
+use codecursor_quality::{analyze, FileFact, QualityInput, QualityReport, QualitySettings};
+use codecursor_resolver::{resolve_repository, ResolutionStats, SourceModule};
+use codecursor_scanner::{scan_repository, CancellationToken, ScanStats, ScanWarning};
+use codecursor_storage::types::{
     IndexPayload, IndexRunCounters, IndexedCommit, IndexedCommitFile, IndexedEdge, IndexedFile,
     IndexedFinding, IndexedImport, IndexedSymbol, LanguageStat, SearchRow,
 };
-use codeatlas_storage::Database;
+use codecursor_storage::Database;
 use serde::{Deserialize, Serialize};
 
 /// Errors raised while indexing.
 #[derive(Debug, thiserror::Error)]
 pub enum IndexError {
     #[error("{0}")]
-    Core(#[from] codeatlas_core::Error),
+    Core(#[from] codecursor_core::Error),
 
     #[error(transparent)]
-    Storage(#[from] codeatlas_storage::StorageError),
+    Storage(#[from] codecursor_storage::StorageError),
 
     #[error("cannot serialize index options: {0}")]
     Serialize(#[from] serde_json::Error),
@@ -165,7 +165,7 @@ pub fn index_repository(
     mut progress: impl FnMut(IndexProgress),
 ) -> Result<IndexReport> {
     let started = Instant::now();
-    let canonical_path = codeatlas_scanner::validate_repository(root)?;
+    let canonical_path = codecursor_scanner::validate_repository(root)?;
     let root_string = normalize_root(&canonical_path);
     let name = repository_name(&canonical_path);
     let repository = database.upsert_repository(&root_string, &name)?;
@@ -282,7 +282,7 @@ pub fn build_snapshot(
     ));
     for (index, file) in outcome.files.iter().enumerate() {
         if cancel.is_cancelled() {
-            return Err(codeatlas_core::Error::Cancelled.into());
+            return Err(codecursor_core::Error::Cancelled.into());
         }
         if index % 64 == 0 {
             progress(IndexProgress::new(
@@ -313,7 +313,7 @@ pub fn build_snapshot(
                 match fs::read_to_string(&full) {
                     Ok(source) => {
                         let result =
-                            codeatlas_language::analyze(&file.path, &source, file.language);
+                            codecursor_language::analyze(&file.path, &source, file.language);
                         match result {
                             Some(analyzed) => {
                                 for diagnostic in &analyzed.diagnostics {
@@ -393,7 +393,7 @@ pub fn build_snapshot(
     let mut commits: Vec<IndexedCommit> = Vec::new();
     if options.include_git {
         progress(IndexProgress::new(Stage::Git, 0, 0, "reading git history"));
-        match codeatlas_gitintel::inspect(root, options.git_max_commits) {
+        match codecursor_gitintel::inspect(root, options.git_max_commits) {
             Ok(history) => {
                 git = summarize_git(&history);
                 commits = convert_commits(history);

@@ -8,7 +8,7 @@
 *.pdb
 
 # Local state
-/.codeatlas
+/.codecursor
 *.db
 *.db-journal
 *.db-wal

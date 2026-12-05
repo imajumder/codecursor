@@ -11,8 +11,8 @@ pub mod rust;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use codeatlas_core::{Language, ResolutionStatus};
-use codeatlas_language::ParsedFile;
+use codecursor_core::{Language, ResolutionStatus};
+use codecursor_language::ParsedFile;
 use serde::{Deserialize, Serialize};
 
 /// Result of probing the repository index for one specifier.

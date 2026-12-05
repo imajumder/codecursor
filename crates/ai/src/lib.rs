@@ -1,6 +1,6 @@
 //! AI assistant plumbing.
 //!
-//! CodeAtlas never sends your source code to a provider. It sends a compact,
+//! CodeCursor never sends your source code to a provider. It sends a compact,
 //! deterministic summary of the indexed repository (counts, paths, symbol names,
 //! resolution statuses and quality findings) plus the question. Without a
 //! provider the assistant still answers from the same summary using rules, so the

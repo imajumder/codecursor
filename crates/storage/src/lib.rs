@@ -1,4 +1,4 @@
-//! SQLite persistence for CodeAtlas.
+//! SQLite persistence for CodeCursor.
 //!
 //! All statements use bound parameters. The storage layer owns the schema, the
 //! migrations and every query the application issues; no other crate talks to
@@ -12,8 +12,8 @@ pub mod write;
 
 use std::path::Path;
 
-use codeatlas_sqlite::connection::{set_user_version, user_version};
-use codeatlas_sqlite::{Connection, Value};
+use codecursor_sqlite::connection::{set_user_version, user_version};
+use codecursor_sqlite::{Connection, Value};
 
 pub use types::*;
 
@@ -23,7 +23,7 @@ pub type Result<T, E = StorageError> = std::result::Result<T, E>;
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
     #[error(transparent)]
-    Sqlite(#[from] codeatlas_sqlite::SqliteError),
+    Sqlite(#[from] codecursor_sqlite::SqliteError),
 
     #[error("serialization failed: {0}")]
     Json(#[from] serde_json::Error),
@@ -37,7 +37,7 @@ pub fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
-/// The CodeAtlas database.
+/// The CodeCursor database.
 pub struct Database {
     connection: Connection,
 }
@@ -179,7 +179,7 @@ impl Database {
     }
 }
 
-fn map_repository(row: &codeatlas_sqlite::Row) -> codeatlas_sqlite::Result<RepositoryRecord> {
+fn map_repository(row: &codecursor_sqlite::Row) -> codecursor_sqlite::Result<RepositoryRecord> {
     Ok(RepositoryRecord {
         id: row.int(0)?,
         root: row.text(1)?,

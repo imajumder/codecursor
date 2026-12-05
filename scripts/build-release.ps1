@@ -1,4 +1,4 @@
-# Builds the CodeAtlas release artifacts: frontend bundle, release binary and NSIS installer.
+# Builds the CodeCursor release artifacts: frontend bundle, release binary and NSIS installer.
 param(
     [switch]$SkipFrontend,
     [switch]$SkipDesktop,
@@ -37,10 +37,10 @@ try {
     & $NsisPath (Join-Path $root "scripts\installer.nsi")
     if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
 
-    $installer = Join-Path $root "dist\CodeAtlas-Setup-x64.exe"
+    $installer = Join-Path $root "dist\CodeCursor-Setup-x64.exe"
     $hash = (Get-FileHash $installer -Algorithm SHA256).Hash
     $sums = Join-Path $root "dist\SHA256SUMS.txt"
-    "SHA256 (CodeAtlas-Setup-x64.exe) = $hash" | Set-Content -Encoding ascii $sums
+    "SHA256 (CodeCursor-Setup-x64.exe) = $hash" | Set-Content -Encoding ascii $sums
     Write-Host ""
     Write-Host ("artifact: " + $installer)
     Write-Host ("sha256:   " + $hash)

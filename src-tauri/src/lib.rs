@@ -1,4 +1,4 @@
-//! CodeAtlas desktop shell.
+//! CodeCursor desktop shell.
 //!
 //! The Tauri commands below adapt the shared service layer to the WebView. A
 //! connection is opened per command because the SQLite handle is not thread
@@ -6,14 +6,14 @@
 
 use std::path::PathBuf;
 
-use codeatlas_app::{
+use codecursor_app::{
     AiConfig, AppService, ArchitectureView, AssistantAnswer, FileDetail, FileRecord, FileSource,
     GitView, ImpactReport, Overview, QualityView, RepositoryRecord,
     RepositorySummary, SearchOutcome,
 };
-use codeatlas_indexer::{IndexOptions, IndexReport};
-use codeatlas_scanner::CancellationToken;
-use codeatlas_storage::types::{FileFilter, FileSort};
+use codecursor_indexer::{IndexOptions, IndexReport};
+use codecursor_scanner::CancellationToken;
+use codecursor_storage::types::{FileFilter, FileSort};
 use serde::Deserialize;
 use tauri::{Manager, State};
 
@@ -224,30 +224,72 @@ fn choose_directory(app: tauri::AppHandle) -> CommandResult<Option<String>> {
 
 fn candidate_database_paths(app: &tauri::AppHandle) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
-    if let Ok(explicit) = std::env::var("CODEATLAS_DB") {
+    if let Ok(explicit) = std::env::var("CODECURSOR_DB") {
         if !explicit.trim().is_empty() {
             candidates.push(PathBuf::from(explicit));
         }
     }
     if let Ok(directory) = app.path().app_data_dir() {
-        candidates.push(directory.join("codeatlas.db"));
+        candidates.push(directory.join("codecursor.db"));
     }
     if let Ok(directory) = app.path().local_data_dir() {
-        candidates.push(directory.join("CodeAtlas").join("codeatlas.db"));
+        candidates.push(directory.join("CodeCursor").join("codecursor.db"));
     }
     if let Some(directory) = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(PathBuf::from))
     {
-        candidates.push(directory.join("codeatlas.db"));
+        candidates.push(directory.join("codecursor.db"));
     }
-    candidates.push(std::env::temp_dir().join("CodeAtlas").join("codeatlas.db"));
+    candidates.push(std::env::temp_dir().join("CodeCursor").join("codecursor.db"));
     candidates
+}
+
+/// Copies an index database written by an earlier release name into the current
+/// location, so an upgrade keeps the repositories that were already indexed.
+fn adopt_legacy_database(app: &tauri::AppHandle) -> Option<PathBuf> {
+    const LEGACY: [&str; 2] = ["dev.codeatlas.desktop/codeatlas.db", "CodeAtlas/codeatlas.db"];
+    let target_dir = app.path().app_data_dir().ok()?;
+    let target = target_dir.join("codecursor.db");
+    if target.exists() {
+        return None;
+    }
+    // The legacy folder sits next to the current one, not inside it, so the
+    // search starts one level above the per-app directory.
+    let roots = [
+        target_dir.parent().map(|path| path.to_path_buf()),
+        app.path()
+            .local_data_dir()
+            .ok()
+            .and_then(|path| path.parent().map(|parent| parent.to_path_buf())),
+    ];
+    for root in roots.into_iter().flatten() {
+        for relative in LEGACY {
+            let source = root.join(relative);
+            if !source.is_file() {
+                continue;
+            }
+            if std::fs::create_dir_all(&target_dir).is_err() || std::fs::copy(&source, &target).is_err() {
+                continue;
+            }
+            for suffix in ["-wal", "-shm"] {
+                let from = PathBuf::from(format!("{}{suffix}", source.display()));
+                if from.is_file() {
+                    let to = PathBuf::from(format!("{}{suffix}", target.display()));
+                    let _ = std::fs::copy(from, to);
+                }
+            }
+            log_line(&format!("database: adopted {}", source.display()));
+            return Some(source);
+        }
+    }
+    None
 }
 
 /// Opens the first writable database location, in order of preference.
 /// The application still starts when none works: the commands report the reason.
 fn open_database(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    adopt_legacy_database(app);
     let mut failures: Vec<String> = Vec::new();
     for candidate in candidate_database_paths(app) {
         if let Some(parent) = candidate.parent() {
@@ -275,7 +317,7 @@ fn open_database(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 /// read only on a locked down machine.
 fn webview_data_directories(app: &tauri::AppHandle) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
-    if let Ok(explicit) = std::env::var("CODEATLAS_WEBVIEW_DATA_DIR") {
+    if let Ok(explicit) = std::env::var("CODECURSOR_WEBVIEW_DATA_DIR") {
         if !explicit.trim().is_empty() {
             candidates.push(PathBuf::from(explicit));
         }
@@ -284,7 +326,7 @@ fn webview_data_directories(app: &tauri::AppHandle) -> Vec<PathBuf> {
         candidates.push(directory.join("webview2"));
     }
     if let Ok(directory) = app.path().local_data_dir() {
-        candidates.push(directory.join("CodeAtlas").join("webview2"));
+        candidates.push(directory.join("CodeCursor").join("webview2"));
     }
     if let Some(directory) = std::env::current_exe()
         .ok()
@@ -292,7 +334,7 @@ fn webview_data_directories(app: &tauri::AppHandle) -> Vec<PathBuf> {
     {
         candidates.push(directory.join("webview2"));
     }
-    candidates.push(std::env::temp_dir().join("CodeAtlas").join("webview2"));
+    candidates.push(std::env::temp_dir().join("CodeCursor").join("webview2"));
     candidates
 }
 
@@ -365,25 +407,25 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
 /// Every location that should receive the startup log, in order of preference.
 fn log_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    if let Ok(directory) = std::env::var("CODEATLAS_LOG_DIR") {
+    if let Ok(directory) = std::env::var("CODECURSOR_LOG_DIR") {
         if !directory.trim().is_empty() {
-            paths.push(PathBuf::from(directory).join("codeatlas-startup.log"));
+            paths.push(PathBuf::from(directory).join("codecursor-startup.log"));
         }
     }
     if let Some(directory) = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(PathBuf::from))
     {
-        paths.push(directory.join("codeatlas-startup.log"));
+        paths.push(directory.join("codecursor-startup.log"));
     }
     if let Ok(directory) = std::env::var("LOCALAPPDATA") {
         paths.push(
             PathBuf::from(directory)
-                .join("CodeAtlas")
-                .join("codeatlas-startup.log"),
+                .join("CodeCursor")
+                .join("codecursor-startup.log"),
         );
     }
-    paths.push(std::env::temp_dir().join("codeatlas-startup.log"));
+    paths.push(std::env::temp_dir().join("codecursor-startup.log"));
     paths
 }
 
@@ -392,7 +434,7 @@ fn log_paths() -> Vec<PathBuf> {
 fn log_line(message: &str) {
     use std::io::Write;
 
-    let line = format!("[codeatlas] {message}\n");
+    let line = format!("[codecursor] {message}\n");
     eprintln!("{line}");
     for path in log_paths() {
         if let Some(parent) = path.parent() {
@@ -437,7 +479,7 @@ fn show_error_dialog(message: &str) {
     }
 
     let body = wide(message);
-    let caption = wide("CodeAtlas could not start");
+    let caption = wide("CodeCursor could not start");
     // MB_OK | MB_ICONERROR
     unsafe {
         MessageBoxW(
@@ -475,14 +517,14 @@ pub fn run() {
                     .map(|path| path.display().to_string())
                     .unwrap_or_default();
                 show_error_dialog(&format!(
-                    "CodeAtlas could not open its window.\n\n{error}\n\nDetails were written to:\n{hint}"
+                    "CodeCursor could not open its window.\n\n{error}\n\nDetails were written to:\n{hint}"
                 ));
                 return Err(error.into());
             }
 
             let state = match open_database(app.handle()) {
                 Ok(path) => {
-                    eprintln!("CodeAtlas database: {}", path.display());
+                    eprintln!("CodeCursor database: {}", path.display());
                     AppState {
                         database_path: Some(path),
                         startup_error: None,
@@ -527,7 +569,7 @@ pub fn run() {
             .map(|path| path.display().to_string())
             .unwrap_or_default();
         show_error_dialog(&format!(
-            "CodeAtlas stopped unexpectedly.\n\n{error}\n\nDetails were written to:\n{hint}"
+            "CodeCursor stopped unexpectedly.\n\n{error}\n\nDetails were written to:\n{hint}"
         ));
         std::process::exit(1);
     } else {

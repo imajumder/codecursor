@@ -1,20 +1,20 @@
 [package]
-name = "codeatlas-cli"
+name = "codecursor-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "CodeAtlas command line interface"
+description = "CodeCursor command line interface"
 
 [[bin]]
-name = "codeatlas"
+name = "codecursor"
 path = "src/main.rs"
 
 [dependencies]
-codeatlas-app = { workspace = true }
-codeatlas-core = { workspace = true }
-codeatlas-indexer = { workspace = true }
-codeatlas-quality = { workspace = true }
-codeatlas-scanner = { workspace = true }
-codeatlas-storage = { workspace = true }
+codecursor-app = { workspace = true }
+codecursor-core = { workspace = true }
+codecursor-indexer = { workspace = true }
+codecursor-quality = { workspace = true }
+codecursor-scanner = { workspace = true }
+codecursor-storage = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

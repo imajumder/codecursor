@@ -9,76 +9,77 @@ says so.
 
 | Item | Value |
 | --- | --- |
-| Repository | <https://github.com/imajumder/repothink> (public), branch `main`, tag `v0.1.0` |
-| Push transport | HTTPS with the stored Git Credential Manager; there is no SSH key on this machine, so the old `git@github.com:` remote cannot authenticate |
+| Repository | <https://github.com/imajumder/repothink> (public), branch `main`; the remote still carries the old name, the project is CodeCursor |
+| Push transport | HTTPS with the stored Git Credential Manager; there is no SSH key on this machine |
 | Line endings | `.gitattributes` stores text with LF (Windows scripts and installer markup with CRLF); a CRLF checkout made `cargo fmt --check` disagree with the runner on the first CI run |
-| Release | <https://github.com/imajumder/repothink/releases/tag/v0.1.0> publishes the installer and its checksum, built by the `Release` workflow on `windows-latest` |
+| Releases | <https://github.com/imajumder/repothink/releases> publishes the installer and its checksum, built by the `Release` workflow on `windows-latest` |
 
 ## Verified build and test results
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Workspace tests | `cargo test --workspace --offline` | **128 passed, 0 failed** |
+| Workspace tests | `cargo test --workspace --offline` | **133 passed, 0 failed** |
 | Desktop shell | `cargo build --offline` in `src-tauri` | success |
-| Desktop release | `cargo build --offline --release --features custom-protocol` in `src-tauri` | success, `codeatlas-desktop.exe` 11 982 336 bytes |
+| Desktop release | `cargo build --offline --release --features custom-protocol` in `src-tauri` | success, `codecursor-desktop.exe` 11 828 224 bytes |
 | Frontend type check | `npm run typecheck` in `ui` | success |
-| Frontend bundle | `npm run build` in `ui` | success: entry 55 kB, react 152 kB, vendor 43 kB, charts 1.0 MB, graph 1.8 MB, monaco 2.8 MB plus its worker |
+| Frontend bundle | `npm run build` in `ui` | success: entry 85.5 kB (23.0 kB gzip), CSS 26.7 kB, react 157.6 kB, vendor 42.6 kB, graph 379.1 kB, charts 1.04 MB, monaco 2.76 MB plus its 230.6 kB worker |
 | Command contract | `node ui/scripts/check-contract.mjs` | 17 commands, 17 invocations, 17 return types, no drift |
-| Installer | `makensis scripts/installer.nsi` (NSIS 3.13) | success, `dist/CodeAtlas-Setup-x64.exe` 3 829 598 bytes, SHA-256 `F3B6366712C479316B2B93F09E213CFF7ADD34BC381CCB3397A56D71A4920280` |
-| CLI end to end | `cargo run -p codeatlas-cli -- index .` etc. | works on this repository: 114 files, 1434 symbols, 330 imports, 86 edges, 148 findings |
+| Installer | `powershell -File scripts/build-release.ps1` (NSIS 3.13) | success, `dist/CodeCursor-Setup-x64.exe` 3 509 185 bytes, SHA-256 `AF56CE7117405014E61C1BD93CC8E5549A547E32DEFD57CAFB6B3189269508EE` |
 | Formatting | `cargo fmt --all --check` | clean |
 | Lints | `cargo clippy --offline --workspace --all-targets` | clean, no warnings |
-| GitHub Actions CI | `git push origin main` (`33534c5`) | workflow `CI` passed: Rust format, clippy and tests; frontend `npm ci`, contract, type check and bundle; desktop shell build |
-| Release artifact | download `CodeAtlas-Setup-x64.exe` from `v0.1.0`, verify SHA-256, run it | SHA-256 matches the release digest `88dbdc38…`; silent install exits 0, the installed application starts with `frontend: dev=false embedded=true` and draws the Overview of the indexed repository |
-| GitHub release | `git push origin v0.1.0` (`be8840f`) | workflow `Release` published `v0.1.0` with `CodeAtlas-Setup-x64.exe` (3.65 MB, SHA-256 `88dbdc3801aea324628cd3c6faff586254fcb5d645639f83851ba8b1064a07aa`) and `SHA256SUMS.txt` |
+| Silent install | copy the setup outside the project, `CodeCursor-Setup-x64.exe /S` | exit code 0, `%LOCALAPPDATA%\Programs\CodeCursor\codecursor-desktop.exe` present |
+| Installed application | start the installed executable | log reads `frontend: dev=false embedded=true`, the window draws the indexed repository, and the ten views were clicked through by screenshot |
+| Upgrade from CodeAtlas 0.1.0 | place `%APPDATA%\dev.codeatlas.desktop\codeatlas.db`, start 0.2.0 | log reads `database: adopted C:\Users\…\dev.codeatlas.desktop/codeatlas.db`; the new `codecursor.db` is a byte-identical copy (991 232 bytes) and the graph renders the previously indexed repository without re-indexing |
+| UI against a real repository | index `clipforge` (183 files, 32 877 lines), screenshot every view in both themes | Overview, Architecture (all three layouts), Quality, Impact, Explorer, Search, Git, Assistant, Documentation and Settings render real values; health score 74 / grade C |
 
 ### Test counts per crate
 
 | Crate | Unit | Integration | Total |
 | --- | --- | --- | --- |
-| `codeatlas-sqlite` | - | 5 (`sqlite_smoke.rs`) | 5 |
-| `codeatlas-scanner` | 5 | 8 (`scan.rs`) | 13 |
-| `codeatlas-language` | 30 | - | 30 |
-| `codeatlas-resolver` | 27 | 1 (`resolve.rs`) | 28 |
-| `codeatlas-graph` | 5 | 7 (`graph.rs`) | 12 |
-| `codeatlas-storage` | 3 | 7 (`storage.rs`) | 10 |
-| `codeatlas-gitintel` | 3 | 2 (`history.rs`) | 5 |
-| `codeatlas-quality` | - | 2 (`rules.rs`) | 2 |
-| `codeatlas-indexer` | - | 4 (`pipeline.rs`) | 4 |
-| `codeatlas-search` | - | 4 (`query.rs`) | 4 |
-| `codeatlas-ai` | 7 | 4 (`providers.rs`) | 11 |
-| `codeatlas-app` | - | 4 (`service.rs`) | 4 |
+| `codecursor-sqlite` | - | 5 (`sqlite_smoke.rs`) | 5 |
+| `codecursor-scanner` | 5 | 8 (`scan.rs`) | 13 |
+| `codecursor-language` | 30 | - | 30 |
+| `codecursor-resolver` | 27 | 1 (`resolve.rs`) | 28 |
+| `codecursor-graph` | 5 | 7 (`graph.rs`) | 12 |
+| `codecursor-storage` | 3 | 7 (`storage.rs`) | 10 |
+| `codecursor-gitintel` | 3 | 2 (`history.rs`) | 5 |
+| `codecursor-quality` | - | 7 (`rules.rs`) | 7 |
+| `codecursor-indexer` | - | 4 (`pipeline.rs`) | 4 |
+| `codecursor-search` | - | 4 (`query.rs`) | 4 |
+| `codecursor-ai` | 7 | 4 (`providers.rs`) | 11 |
+| `codecursor-app` | - | 4 (`service.rs`) | 4 |
 
 ## Feature status
 
 | Area | Status | Evidence |
 | --- | --- | --- |
 | Repository scanning, excludes, gitignore, hashing, line counts | Done | scanner tests, CLI index report |
-| Structural parsing, 15 languages, parse status and diagnostics | Done | 28 language tests |
+| Structural parsing, 15 languages, parse status and diagnostics | Done | 30 language tests |
 | Import resolution with five statuses and provenance | Done | 28 resolver tests |
 | Dependency graph, cycles, hubs, entry points, impact | Done | 12 graph tests |
 | SQLite persistence, schema v1, FTS5 search index | Done | 15 sqlite/storage tests |
 | Search with filters and ranking | Done | 4 search tests |
 | Git intelligence (commits, churn, hotspots, co-change, authors) | Done | 5 gitintel tests, CLI git output |
-| Quality rules (11) and health score | Done | 2 quality tests, CLI quality output |
-| Indexing pipeline with runs, cancellation and reports | Done | 3 pipeline tests, CLI |
+| Quality rules (11) and density health score | Done | 7 quality tests, CLI quality output, on-screen score for `clipforge` |
+| Indexing pipeline with runs, cancellation and reports | Done | 4 pipeline tests, CLI |
 | Assistant grounding, offline fallback, provider transport | Done for plain HTTP providers | 11 ai tests including a loopback HTTP server test |
 | Shared service layer (desktop, CLI, tests) | Done | 4 app service tests |
-| CLI: index, overview, architecture, search, file, impact, quality, git, ask, repos, rules, version | Done | smoke run on this repo |
-| Desktop shell with 17 commands and per-command database access | Done | release build |
-| React UI with ten screens, real data only, backend notice when the bridge is missing | Done | typecheck and bundle |
-| Desktop window rendering | The packaged and the installed executable were started and photographed: sidebar, Overview screen and empty-state card, log line `frontend: dev=false embedded=true` | The screens were not clicked through; navigation and data loading are covered by the service tests and the contract check |
-| NSIS installer, icons, checksums | Done | `dist/CodeAtlas-Setup-x64.exe` installed silently into a scratch folder (`/S /D=...`), the installed executable rendered the interface, and `uninstall.exe /S` removed the files and the `HKCU` uninstall key |
+| CLI: index, overview, architecture, search, file, impact, quality, git, ask, repos, rules, version | Done | smoke run on this repository |
+| Desktop shell with 17 commands and per-command database access | Done | release build, installed run |
+| React UI: ten views, collapsible sidebar, dark and light themes, command palette, real data only | Done | typecheck, bundle, clicked-through screenshots |
+| Architecture view: three layouts, degree-mapped nodes, cycle rings, neighbourhood focus, in-place inspector | Done | screenshots of Nerve, Rings and Flow on `clipforge`; double-click opens the Explorer |
+| Upgrade path from CodeAtlas | Done | legacy database adopted on first start of the installed 0.2.0 |
+| NSIS installer, icons, checksums | Done | `dist/CodeCursor-Setup-x64.exe` installed silently, the installed executable rendered the interface, and `uninstall.exe /S` removed the files and the `HKCU` uninstall key |
 
 ## Not verified in this environment
 
 | Item | Why | What exists instead |
 | --- | --- | --- |
-| Running the setup from inside the project folder | A process started inside this project may only write inside it, so the setup cannot create `%LOCALAPPDATA%\Programs\CodeAtlas\codeatlas-desktop.exe` and reports that file | Copy the setup to Downloads or the desktop and run it there: the identical file then installs, starts from the installed folder with `%APPDATA%` database and WebView2 directories, and its uninstaller removes everything |
-| Playwright end-to-end tests | The npm registry is unreachable, so `@playwright/test` and browsers cannot be installed | `ui/scripts/check-contract.mjs` verifies the frontend/backend command contract; the remaining UI verification is the type check and bundle |
+| Renaming the GitHub repository to `codecursor` | No `gh` CLI and no authenticated REST access on this machine, and the repository settings are not reachable anonymously | The code, product name, installer and database are renamed; renaming the repository is a settings action for its owner, after which `git remote set-url origin https://github.com/imajumder/codecursor.git` follows |
+| Playwright end-to-end tests | The npm registry is unreachable, so `@playwright/test` and browsers cannot be installed | `ui/scripts/check-contract.mjs` verifies the frontend/backend command contract; the remaining UI verification is the type check, the bundle and screenshot sessions |
 | Vitest + Testing Library unit tests | Same reason (`vitest`, `jsdom` and `@testing-library/*` are not in the npm cache) | The Node contract check plus Rust integration tests that cover every data shape the UI renders |
-| Reading Actions job logs from this machine | The unauthenticated GitHub API allows 60 requests per hour and reached that limit after the first push; fetching logs needs an authenticated request | Run results were read from the `CI` workflow badge and the published release assets (`releases.atom`, `/releases/expanded_assets/<tag>`) |
-| HTTPS model providers | No TLS implementation is linked | HTTPS base URLs fail with an explicit `TlsUnsupported` error; local HTTP runtimes work and are covered by a loopback server test |
+| Reading Actions job logs from this machine | The unauthenticated GitHub API allows 60 requests per hour | Run results are read from the `CI` workflow badge and the published release assets (`releases.atom`, `/releases/expanded_assets/<tag>`) |
+| HTTPS model providers | No TLS implementation is linked | HTTPS base URLs fail with an explicit `TlsUnsupported` error; local HTTP runtimes work |
 | Code signing | No certificate available | `dist/SHA256SUMS.txt` publishes the checksum for verification |
 
 ## Documented substitutions
@@ -91,25 +92,29 @@ says so.
 | `ignore` + `globset` | Own gitignore matcher | Nested `.gitignore` files and negation are supported; exotic patterns may differ from git |
 | `git2` | Git CLI with fixed argument vectors | Requires `git` on `PATH`; read-only commands only |
 | `reqwest` | Small HTTP/1.1 client | No TLS, no proxy support, no streaming |
+| `cytoscape-elk` for the layered graph layout | Built-in `breadthfirst` layout from Cytoscape core | The graph chunk drops from 1.8 MB to 379 kB and the layout always fits the canvas; the layered pictures are less optimised for long edges |
 
 ## Known defects / open work
 
 1. No incremental indexing: a run re-indexes the whole repository. Fix: reuse unchanged files by hash.
 2. Git history is read for the default branch only; there is no branch or author filtering in the UI yet.
-3. The monaco chunk carries every basic language definition (2.8 MB). Fix: import only the languages the scanner
+3. The monaco chunk carries every basic language definition (2.76 MB). Fix: import only the languages the scanner
    can classify.
-
+4. Synthetic input does not reach the sidebar footer buttons on this machine (see below), so the theme toggle was
+   verified through Settings: click injection at the bottom edge of the window is unreliable, not the buttons.
 
 ## Reproducing the checks
 
 ```powershell
 cargo test --workspace --offline
+cargo fmt --all --check
+cargo clippy --offline --workspace --all-targets
 cd ui; npm run typecheck; npm run build; node scripts/check-contract.mjs; cd ..
-cargo run --offline -p codeatlas-cli -- index .
-cargo run --offline -p codeatlas-cli -- overview .
-cargo run --offline -p codeatlas-cli -- quality . --limit 10
-powershell -File scripts/build-release.ps1 -SkipFrontend -SkipDesktop
+cargo run --offline -p codecursor-cli -- index .
+cargo run --offline -p codecursor-cli -- overview .
+cargo run --offline -p codecursor-cli -- quality . --limit 10
+powershell -File scripts/build-release.ps1
 ```
 
-The last command re-runs only the installer step and rewrites `dist/SHA256SUMS.txt`.
-
+The last command rebuilds the frontend, the release binary and `dist/CodeCursor-Setup-x64.exe` and rewrites
+`dist/SHA256SUMS.txt`.

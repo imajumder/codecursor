@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use codeatlas_ai::{
+use codecursor_ai::{
     build_prompt, fallback_answer, AiClient, ContextBundle, ContextCounts, ContextFile,
     ContextFinding, ContextImport, ContextSymbol,
 };

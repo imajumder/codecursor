@@ -1,6 +1,6 @@
 //! Read paths used by the application.
 
-use codeatlas_sqlite::{Row, Value};
+use codecursor_sqlite::{Row, Value};
 
 use crate::types::{
     CoChange, CommitFileRecord, CommitRecord, EdgeRecord, FileFilter, FileRecord, FileSort,
@@ -398,7 +398,7 @@ fn escape_like(value: &str) -> String {
         .replace('_', "\\_")
 }
 
-fn map_file(row: &Row) -> codeatlas_sqlite::Result<FileRecord> {
+fn map_file(row: &Row) -> codecursor_sqlite::Result<FileRecord> {
     Ok(FileRecord {
         id: row.int(0)?,
         path: row.text(1)?,
@@ -414,7 +414,7 @@ fn map_file(row: &Row) -> codeatlas_sqlite::Result<FileRecord> {
     })
 }
 
-fn map_symbol(row: &Row) -> codeatlas_sqlite::Result<SymbolRecord> {
+fn map_symbol(row: &Row) -> codecursor_sqlite::Result<SymbolRecord> {
     Ok(SymbolRecord {
         id: row.int(0)?,
         file_id: row.int(1)?,
@@ -429,7 +429,7 @@ fn map_symbol(row: &Row) -> codeatlas_sqlite::Result<SymbolRecord> {
     })
 }
 
-fn map_import(row: &Row) -> codeatlas_sqlite::Result<ImportRecord> {
+fn map_import(row: &Row) -> codecursor_sqlite::Result<ImportRecord> {
     Ok(ImportRecord {
         id: row.int(0)?,
         path: row.text(1)?,

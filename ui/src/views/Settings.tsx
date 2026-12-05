@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderPlus, Play, Trash2 } from "lucide-react";
+import { FolderPlus, PanelLeftClose, PanelLeftOpen, Play, Trash2 } from "lucide-react";
 import { api, errorMessage, type AiConfig, type IndexReport } from "../api";
 import { Badge, ErrorBox, Section, Spinner } from "../components";
 import { useApp } from "../store";
@@ -13,7 +13,7 @@ const PROVIDERS = [
 
 export default function SettingsView() {
   const queryClient = useQueryClient();
-  const { repositoryId, setRepository } = useApp();
+  const { repositoryId, setRepository, theme, setTheme, sidebarCollapsed, toggleSidebar } = useApp();
   const [path, setPath] = useState("");
   const [includeGit, setIncludeGit] = useState(true);
   const [maxCommits, setMaxCommits] = useState(200);
@@ -81,7 +81,48 @@ export default function SettingsView() {
     <div className="flex flex-col gap-4">
       {error ? <ErrorBox message={error} /> : null}
 
-      <Section title="Repositories" subtitle="Folders registered with CodeAtlas">
+      <Section title="Appearance" subtitle="Applies immediately and is remembered on this machine">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <span className="label">Theme</span>
+            <div className="segmented">
+              {(["dark", "light"] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  className={"segmented-item " + (theme === option ? "segmented-item-active" : "")}
+                  onClick={() => setTheme(option)}
+                >
+                  {option === "dark" ? "Dark" : "Light"}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1.5 text-[11px] leading-snug text-muted">
+              Both themes use the same palette tokens, so charts, the graph and code views stay legible.
+            </p>
+          </div>
+          <div>
+            <span className="label">Sidebar</span>
+            <div className="flex items-center gap-2">
+              <button type="button" className="btn" onClick={toggleSidebar}>
+                {sidebarCollapsed ? (
+                  <PanelLeftOpen className="h-3.5 w-3.5" />
+                ) : (
+                  <PanelLeftClose className="h-3.5 w-3.5" />
+                )}
+                {sidebarCollapsed ? "Expand" : "Collapse"}
+              </button>
+              <span className="kbd">Ctrl</span>
+              <span className="kbd">B</span>
+            </div>
+            <p className="mt-1.5 text-[11px] leading-snug text-muted">
+              Collapsed mode keeps icons only, which leaves the graph the full width of the window.
+            </p>
+          </div>
+        </div>
+      </Section>
+
+      <Section title="Repositories" subtitle="Folders registered with CodeCursor">
         {repositories.isLoading ? <Spinner /> : null}
         <ul className="mb-3 flex flex-col gap-2">
           {(repositories.data ?? []).map((entry) => (
@@ -190,7 +231,7 @@ export default function SettingsView() {
         ) : null}
       </Section>
 
-      <Section title="AI provider" subtitle="Optional; CodeAtlas works fully offline without one">
+      <Section title="AI provider" subtitle="Optional; CodeCursor works fully offline without one">
         {aiConfig.isLoading || !draft ? (
           <Spinner label="Loading settings" />
         ) : (

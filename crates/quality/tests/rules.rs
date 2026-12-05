@@ -1,8 +1,11 @@
-use codeatlas_core::{Language, ParseStatus, ResolutionStatus, SymbolKind};
-use codeatlas_graph::DependencyGraph;
-use codeatlas_language::{ExportKind, ImportKind, ParsedExport, ParsedImport, ParsedSymbol};
-use codeatlas_quality::{analyze, FileFact, QualityInput, QualitySettings, RULES};
-use codeatlas_resolver::ResolvedImport;
+use codecursor_core::{Language, ParseStatus, ResolutionStatus, SymbolKind};
+use codecursor_graph::DependencyGraph;
+use codecursor_language::{ExportKind, ImportKind, ParsedExport, ParsedImport, ParsedSymbol};
+use codecursor_quality::{
+    analyze, grade, health_score, weighted_findings, weighted_per_kloc, FileFact, HealthScale,
+    QualityInput, QualitySettings, QualitySummary, RULES,
+};
+use codecursor_resolver::ResolvedImport;
 
 fn symbol(
     name: &str,
@@ -226,4 +229,60 @@ fn respects_configured_thresholds() {
         .findings
         .iter()
         .any(|finding| finding.rule_id == "parse-error"));
+}
+
+fn summary(errors: u32, warnings: u32, infos: u32) -> QualitySummary {
+    QualitySummary {
+        total: errors + warnings + infos,
+        errors,
+        warnings,
+        infos,
+        by_rule: Default::default(),
+    }
+}
+
+#[test]
+fn health_score_is_one_hundred_without_findings() {
+    let scale = HealthScale::new(120, 40_000);
+    assert_eq!(health_score(&summary(0, 0, 0), scale), 100);
+    assert_eq!(grade(100), "A");
+}
+
+#[test]
+fn health_score_follows_finding_density() {
+    let findings = summary(2, 40, 20);
+    let small = health_score(&findings, HealthScale::new(10, 2_000));
+    let large = health_score(&findings, HealthScale::new(1_000, 200_000));
+    assert!(
+        large > small,
+        "a larger repository must score higher for the same findings: {small} vs {large}"
+    );
+    assert!(
+        small > 0,
+        "a small repository must not collapse to zero: {small}"
+    );
+}
+
+#[test]
+fn a_real_repository_with_many_warnings_keeps_a_readable_score() {
+    // clipforge: 183 files, 32 877 lines, 4 errors, 232 warnings, 108 infos.
+    // The previous formula subtracted 4/2/1 per finding and reported zero.
+    let score = health_score(&summary(4, 232, 108), HealthScale::new(183, 32_877));
+    assert!((50..=85).contains(&score), "unexpected score {score}");
+    assert_eq!(grade(score), "C");
+}
+
+#[test]
+fn a_flood_of_findings_still_scores_zero() {
+    let flood = summary(500, 4_000, 9_000);
+    assert_eq!(health_score(&flood, HealthScale::new(50, 4_000)), 0);
+    assert_eq!(grade(0), "F");
+}
+
+#[test]
+fn weighted_density_is_reported_per_thousand_lines() {
+    let findings = summary(1, 2, 3);
+    let scale = HealthScale::new(100, 10_000);
+    assert_eq!(weighted_findings(&findings), 11);
+    assert_eq!(weighted_per_kloc(&findings, scale), 1.1);
 }

@@ -15,7 +15,7 @@
 cargo build --offline
 
 # command line interface
-cargo build --offline --release -p codeatlas-cli
+cargo build --offline --release -p codecursor-cli
 
 # frontend
 cd ui
@@ -36,7 +36,7 @@ The workspace build does not include `src-tauri`, which is its own workspace roo
 cargo test --workspace --offline
 
 # a single crate
-cargo test --offline -p codeatlas-graph
+cargo test --offline -p codecursor-graph
 
 # frontend type check
 cd ui; npm run typecheck
@@ -62,7 +62,7 @@ The same thing by hand. The release build embeds the frontend, so it needs no de
 ```powershell
 cd src-tauri
 cargo build --release --offline --features custom-protocol
-.\target\release\codeatlas-desktop.exe
+.\target\release\codecursor-desktop.exe
 ```
 
 `--features custom-protocol` is mandatory. Tauri compiles its `dev` flag when the feature is absent, and every
@@ -85,7 +85,7 @@ cargo run --offline
 
 If the window stays blank the dev server is not reachable; either start it or use the release build. After changing
 frontend sources, run `npm run build` in `ui` before rebuilding `src-tauri`, because the assets are embedded at compile
-time (`cargo clean -p codeatlas-desktop --release` forces the re-embed).
+time (`cargo clean -p codecursor-desktop --release` forces the re-embed).
 
 When the frontend runs in a plain browser tab the Tauri bridge is absent; the UI then shows a backend notice instead of
 fake data. Use the CLI to explore the same index without a UI.
@@ -98,7 +98,7 @@ cd ui; npm run build
 cd ../src-tauri; cargo build --offline --release --features custom-protocol
 ```
 
-The release build produces `src-tauri/target/release/codeatlas-desktop.exe`. The installer is built by the hand written
+The release build produces `src-tauri/target/release/codecursor-desktop.exe`. The installer is built by the hand written
 NSIS script (the Tauri bundler does not need to be installed):
 
 ```powershell
@@ -107,7 +107,7 @@ NSIS script (the Tauri bundler does not need to be installed):
 & "C:\Program Files (x86)\NSIS\makensis.exe" scripts\installer.nsi
 ```
 
-`build-release.ps1` writes `dist/CodeAtlas-Setup-x64.exe` and `dist/SHA256SUMS.txt`.
+`build-release.ps1` writes `dist/CodeCursor-Setup-x64.exe` and `dist/SHA256SUMS.txt`.
 
 ## Layout
 
@@ -125,7 +125,7 @@ crates/quality     rules and health score
 crates/indexer     pipeline orchestration
 crates/ai          HTTP transport, grounding, offline answers
 crates/app         service layer used by UI and CLI
-crates/cli         codeatlas binary
+crates/cli         codecursor binary
 src-tauri          desktop shell (own workspace)
 ui                 React frontend
 scripts            icon generation
@@ -135,7 +135,7 @@ scripts            icon generation
 
 - No fabricated data: an analyser that cannot determine a fact reports `unresolved`, `partial`, `unsupported` or a
   diagnostic.
-- Every new screen reads its data through `codeatlas-app`, never directly from SQL.
+- Every new screen reads its data through `codecursor-app`, never directly from SQL.
 - `cargo fmt` and `cargo clippy --offline --workspace --all-targets` must stay clean before a change is proposed.
 - New behaviour needs a test that would fail without it. Test names describe the behaviour, not the function.
 
@@ -148,9 +148,9 @@ scripts            icon generation
 | `spawn EPERM` while running `vite build` | The sandbox blocks the esbuild child process | Run the build outside the sandbox or with full access, and point `TEMP` inside the workspace |
 | Assistant answers "Provider unavailable" | No runtime listening on the configured base URL | Start Ollama or LM Studio, or leave the assistant disabled |
 | `TlsUnsupported` from the assistant | An `https://` base URL was configured | Use a local HTTP runtime or an HTTP proxy |
-| The app exits immediately with no window | The release build is a GUI binary, so startup errors are invisible without redirection | Run `.\run.ps1` (it prints the reason), or run the exe with `2> err.txt`; details also go to `%TEMP%\codeatlas-crash.log` |
-| `Failed to setup app: Access is denied (os error 5)` | WebView2 could not create its browser data directory | Start the app outside a sandboxed or restricted terminal; override the location with `CODEATLAS_WEBVIEW_DATA_DIR` |
+| The app exits immediately with no window | The release build is a GUI binary, so startup errors are invisible without redirection | Run `.\run.ps1` (it prints the reason), or run the exe with `2> err.txt`; details also go to `%TEMP%\codecursor-crash.log` |
+| `Failed to setup app: Access is denied (os error 5)` | WebView2 could not create its browser data directory | Start the app outside a sandboxed or restricted terminal; override the location with `CODECURSOR_WEBVIEW_DATA_DIR` |
 | `WebView2 error: WindowsError(HRESULT(0x8000FFFF))` | WebView2 needs child processes and named pipes, which a file sandbox blocks | Launch from Explorer, the Start Menu shortcut or a normal PowerShell window |
 | Blank window, process running | A debug build (`cargo run`) without Vite on port 1420 | Use the release build or `.\dev.ps1` |
-| Installer stops with `Error opening file for writing: …\Programs\CodeAtlas\codeatlas-desktop.exe`, or says it cannot write to the install directory | The setup was started from inside the project folder, and a process started there may only write inside it; a running CodeAtlas locks the same file | Copy `dist\CodeAtlas-Setup-x64.exe` to Downloads or the desktop (or double click it in File Explorer) and run it there. Each attempt is logged to `%TEMP%\codeatlas-install.log`; `scripts\install.ps1` installs the same files without NSIS |
+| Installer stops with `Error opening file for writing: …\Programs\CodeCursor\codecursor-desktop.exe`, or says it cannot write to the install directory | The setup was started from inside the project folder, and a process started there may only write inside it; a running CodeCursor locks the same file | Copy `dist\CodeCursor-Setup-x64.exe` to Downloads or the desktop (or double click it in File Explorer) and run it there. Each attempt is logged to `%TEMP%\codecursor-install.log`; `scripts\install.ps1` installs the same files without NSIS |
 | Window shows `localhost refused to connect` on port 1420 | The release build was made without `--features custom-protocol`, so `tauri` still resolves `WebviewUrl::App` against `devUrl` | Rebuild with `cargo build --release --offline --features custom-protocol`; the log must say `frontend: dev=false` |

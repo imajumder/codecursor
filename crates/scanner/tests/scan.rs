@@ -1,7 +1,7 @@
 use std::fs;
 
-use codeatlas_core::{Language, ScanSettings};
-use codeatlas_scanner::{scan_repository, CancellationToken};
+use codecursor_core::{Language, ScanSettings};
+use codecursor_scanner::{scan_repository, CancellationToken};
 
 fn write(root: &std::path::Path, relative: &str, contents: &str) {
     let path = root.join(relative);
@@ -177,7 +177,7 @@ fn cancellation_stops_the_scan() {
     let cancel = CancellationToken::new();
     cancel.cancel();
     let result = scan_repository(dir.path(), &ScanSettings::default(), &cancel, |_| {});
-    assert!(matches!(result, Err(codeatlas_core::Error::Cancelled)));
+    assert!(matches!(result, Err(codecursor_core::Error::Cancelled)));
 }
 
 #[test]

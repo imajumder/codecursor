@@ -1,21 +1,21 @@
-# Installs CodeAtlas for the current user without the NSIS setup.
+# Installs CodeCursor for the current user without the NSIS setup.
 # Useful for development machines and for shells where the setup cannot write to
 # %LOCALAPPDATA%. Mirrors the layout the setup creates: program files plus a Start
 # Menu entry and an entry under Add or remove programs.
 param(
-    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Programs\CodeAtlas"),
+    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Programs\CodeCursor"),
     [string]$SourceDir = (Split-Path $PSScriptRoot -Parent),
     [switch]$Uninstall,
     [switch]$NoShortcuts
 )
 
 $ErrorActionPreference = "Stop"
-$appName = "CodeAtlas"
-$appExe = "codeatlas-desktop.exe"
+$appName = "CodeCursor"
+$appExe = "codecursor-desktop.exe"
 $appVersion = "0.1.0"
-$uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CodeAtlas"
-$startMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\CodeAtlas"
-$desktopLink = Join-Path ([Environment]::GetFolderPath("Desktop")) "CodeAtlas.lnk"
+$uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CodeCursor"
+$startMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\CodeCursor"
+$desktopLink = Join-Path ([Environment]::GetFolderPath("Desktop")) "CodeCursor.lnk"
 
 function New-Shortcut([string]$Path, [string]$Target, [string]$Arguments, [string]$Icon) {
     $shell = New-Object -ComObject WScript.Shell
@@ -43,8 +43,8 @@ if (-not (Test-Path $exeSource)) {
     throw "The release build is missing: $exeSource. Build it with: cd src-tauri; cargo build --offline --release --features custom-protocol"
 }
 
-Get-Process -Name "codeatlas-desktop" -ErrorAction SilentlyContinue | ForEach-Object {
-    Write-Host "Stopping the running CodeAtlas (process $($_.Id))"
+Get-Process -Name "codecursor-desktop" -ErrorAction SilentlyContinue | ForEach-Object {
+    Write-Host "Stopping the running CodeCursor (process $($_.Id))"
     Stop-Process -Id $_.Id -Force
 }
 

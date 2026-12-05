@@ -1,8 +1,8 @@
-use codeatlas_storage::types::{
+use codecursor_storage::types::{
     CoChange, FileFilter, FileSort, IndexPayload, IndexedCommit, IndexedCommitFile, IndexedEdge,
     IndexedFile, IndexedFinding, IndexedImport, IndexedSymbol, SearchRow,
 };
-use codeatlas_storage::{schema, Database};
+use codecursor_storage::{schema, Database};
 
 fn file(path: &str, language: &str, lines: u32) -> IndexedFile {
     IndexedFile {
@@ -354,7 +354,7 @@ fn persists_settings_and_runs() {
     let run_id = database
         .begin_run(repository_id, "{}")
         .expect("run started");
-    let counters = codeatlas_storage::types::IndexRunCounters {
+    let counters = codecursor_storage::types::IndexRunCounters {
         files_indexed: 3,
         symbols_indexed: 3,
         imports_indexed: 2,

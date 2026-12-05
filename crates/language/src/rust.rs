@@ -10,7 +10,7 @@
 //! Known gaps: macro generated items are not expanded, generic bounds are not
 //! resolved, and fields inside structs are not emitted as symbols.
 
-use codeatlas_core::{Language, ParseStatus, SymbolKind};
+use codecursor_core::{Language, ParseStatus, SymbolKind};
 
 use crate::token::{tokenize, LexMode, Token, TokenKind};
 use crate::{

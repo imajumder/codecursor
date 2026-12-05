@@ -3,9 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 import ReactECharts from "echarts-for-react";
 import { api, errorMessage } from "../api";
 import { Badge, Empty, ErrorBox, Section, Spinner } from "../components";
+import { chartTheme } from "../theme";
 
 export default function GitView({ repositoryId }: { repositoryId: number }) {
   const [limit, setLimit] = useState(50);
+  const palette = chartTheme();
   const git = useQuery({
     queryKey: ["git", repositoryId, limit],
     queryFn: () => api.git(repositoryId, limit),
@@ -19,7 +21,7 @@ export default function GitView({ repositoryId }: { repositoryId: number }) {
     return (
       <Empty
         title="No git history stored"
-        message="CodeAtlas records commits when a repository is indexed with git intelligence enabled and the folder is a git working tree. Reindex after enabling it in Settings."
+        message="CodeCursor records commits when a repository is indexed with git intelligence enabled and the folder is a git working tree. Reindex after enabling it in Settings."
       />
     );
   }
@@ -29,21 +31,21 @@ export default function GitView({ repositoryId }: { repositoryId: number }) {
     tooltip: { trigger: "axis" },
     xAxis: {
       type: "value",
-      axisLabel: { color: "#9CA3AF" },
-      splitLine: { lineStyle: { color: "#22303F" } },
+      axisLabel: { color: palette.axis },
+      splitLine: { lineStyle: { color: palette.grid } },
     },
     yAxis: {
       type: "category",
       inverse: true,
       data: data.hot_files.map((file) => file.path),
-      axisLabel: { color: "#9CA3AF", fontSize: 10, width: 190, overflow: "truncate" },
-      axisLine: { lineStyle: { color: "#22303F" } },
+      axisLabel: { color: palette.axis, fontSize: 10, width: 190, overflow: "truncate" },
+      axisLine: { lineStyle: { color: palette.grid } },
     },
     series: [
       {
         type: "bar",
         barWidth: 10,
-        itemStyle: { color: "#8B5CF6", borderRadius: [0, 4, 4, 0] },
+        itemStyle: { color: palette.accent, borderRadius: [0, 4, 4, 0] },
         data: data.hot_files.map((file) => file.commits),
       },
     ],

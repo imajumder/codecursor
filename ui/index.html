@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>CodeAtlas</title>
+    <title>CodeCursor</title>
     <script>
       // Runs before the bundle, so a module that fails to load still reports why
       // instead of leaving an empty dark window.
@@ -13,7 +13,7 @@
           if (!host) return;
           host.innerHTML = "";
           var box = document.createElement("div");
-          box.setAttribute("data-codeatlas-boot-error", "true");
+          box.setAttribute("data-codecursor-boot-error", "true");
           box.style.cssText =
             "padding:32px;box-sizing:border-box;min-height:100vh;background:#0D1117;color:#E5E7EB;" +
             "font-family:Inter,Segoe UI,system-ui,sans-serif;font-size:14px;line-height:1.6";
@@ -31,14 +31,14 @@
         window.addEventListener("error", function (event) {
           var target = event.target;
           if (target && target !== window && target.tagName) {
-            report("CodeAtlas could not load a resource", target.tagName + " " + (target.src || target.href || ""));
+            report("CodeCursor could not load a resource", target.tagName + " " + (target.src || target.href || ""));
             return;
           }
-          report("CodeAtlas could not start its interface", String((event.error && event.error.stack) || event.message));
+          report("CodeCursor could not start its interface", String((event.error && event.error.stack) || event.message));
         }, true);
         window.addEventListener("unhandledrejection", function (event) {
           var reason = event.reason;
-          report("CodeAtlas could not start its interface", String((reason && reason.stack) || reason));
+          report("CodeCursor could not start its interface", String((reason && reason.stack) || reason));
         });
       })();
     </script>

@@ -20,7 +20,7 @@ impl SourceLocation {
     }
 }
 
-/// Kinds of symbols CodeAtlas extracts.
+/// Kinds of symbols CodeCursor extracts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SymbolKind {

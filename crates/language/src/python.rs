@@ -11,7 +11,7 @@
 //! and conditional definitions inside if blocks are treated as nested scopes of
 //! the enclosing definition rather than separate symbols.
 
-use codeatlas_core::{Language, ParseStatus, SymbolKind};
+use codecursor_core::{Language, ParseStatus, SymbolKind};
 
 use crate::token::{tokenize, LexMode, TokenKind};
 use crate::{

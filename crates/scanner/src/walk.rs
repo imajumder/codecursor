@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use codeatlas_core::{Error, Language, Result, ScanSettings};
+use codecursor_core::{Error, Language, Result, ScanSettings};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -163,7 +163,7 @@ impl<'a> WalkState<'a> {
                 return Err(Error::Cancelled);
             }
             let name = entry.file_name().to_string_lossy().to_string();
-            if name == ".git" || name == ".codeatlas" {
+            if name == ".git" || name == ".codecursor" {
                 continue;
             }
             let is_hidden = name.starts_with('.');

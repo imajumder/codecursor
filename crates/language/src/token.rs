@@ -1,4 +1,4 @@
-use codeatlas_core::Language;
+use codecursor_core::Language;
 
 /// Token categories produced by the shared lexer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +52,7 @@ pub struct LexResult {
 /// Tokenize source text for the given dialect.
 ///
 /// Comments are dropped. Template literals and f-strings are treated as single
-/// string tokens: CodeAtlas does not analyze interpolated expressions, which is
+/// string tokens: CodeCursor does not analyze interpolated expressions, which is
 /// documented as a known limitation rather than silently approximated.
 pub fn tokenize(source: &str, mode: LexMode) -> LexResult {
     let chars: Vec<char> = source.chars().collect();
