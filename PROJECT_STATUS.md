@@ -72,7 +72,7 @@ says so.
 | React UI: ten views, collapsible sidebar, dark and light themes, command palette, real data only | Done | typecheck, bundle, clicked-through screenshots |
 | Architecture view: three layouts, degree-mapped nodes, cycle rings, neighbourhood focus, in-place inspector | Done | screenshots of Nerve, Rings and Flow on `clipforge`; double-click opens the Explorer |
 | Upgrade path from CodeAtlas | Done | legacy database adopted on first start of the installed 0.2.0 |
-| NSIS installer, icons, checksums | Done | `dist/CodeCursor-Setup-x64.exe` installed silently, the installed executable rendered the interface, and `uninstall.exe /S` removed the files and the `HKCU` uninstall key |
+| NSIS installer, icons, checksums | Done | `dist/CodeCursor-Setup-x64.exe` installed silently (`/S`, exit 0), the installed executable rendered the interface, `uninstall.exe /S` removed the executable and the `HKCU` uninstall key (the startup log stays in the folder), and a reinstall put it back |
 
 ## Not verified in this environment
 
