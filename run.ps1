@@ -16,7 +16,7 @@ if (-not (Test-Path $assets)) {
 if ($Rebuild -or -not (Test-Path $exe)) {
     Write-Host "Building the desktop application..."
     Push-Location (Join-Path $root "src-tauri")
-    try { cargo build --release --offline } finally { Pop-Location }
+    try { cargo build --release --offline --features custom-protocol } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 

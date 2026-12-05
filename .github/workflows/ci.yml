@@ -70,4 +70,4 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Build the Tauri shell
         working-directory: src-tauri
-        run: cargo build --release
+        run: cargo build --release --features custom-protocol

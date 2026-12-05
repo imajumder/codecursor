@@ -15,6 +15,17 @@ fn git(root: &Path, arguments: &[&str]) {
     assert!(status.success(), "git {:?} failed", arguments);
 }
 
+/// Fixtures live in the system temp directory, which on some machines sits
+/// inside a repository of its own. Ceiling the upward search there keeps the
+/// "plain folder" case honest no matter where the temp directory is.
+fn isolate_from_enclosing_repository() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let ceiling = std::env::temp_dir();
+        std::env::set_var("GIT_CEILING_DIRECTORIES", &ceiling);
+    });
+}
+
 fn commit(root: &Path, message: &str) {
     git(
         root,
@@ -71,6 +82,7 @@ fn collects_history_from_a_real_repository() {
 
 #[test]
 fn reports_missing_history_for_plain_folders() {
+    isolate_from_enclosing_repository();
     let temp = TempDir::new().expect("temp dir");
     write(temp.path(), "notes.txt", "hello");
     let error = inspect(temp.path(), 5).expect_err("not a repository");

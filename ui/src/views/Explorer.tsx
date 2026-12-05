@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import Editor from "@monaco-editor/react";
+import { MonacoEditor } from "../MonacoEditor";
 import { api, errorMessage, type FileRecord } from "../api";
 import { Badge, ErrorBox, Section, Spinner } from "../components";
 import { useApp } from "../store";
@@ -263,7 +263,7 @@ export default function Explorer({ repositoryId }: { repositoryId: number }) {
                   <div className="p-4"><ErrorBox message={errorMessage(source.error)} /></div>
                 ) : null}
                 {source.data ? (
-                  <Editor
+                  <MonacoEditor
                     height="420px"
                     theme="vs-dark"
                     language={MONACO_LANGUAGE[source.data.language] ?? "plaintext"}

@@ -25,6 +25,18 @@ semantic versioning.
 - `codeatlas` CLI with index, overview, architecture, search, file, impact, quality, git, ask, repos, rules and version.
 - NSIS bundling configuration and application icons.
 
+### Fixed
+
+- Release builds now compile `tauri`'s `custom-protocol` feature, so a packaged window serves the embedded
+  frontend instead of requesting `http://localhost:1420` and showing a connection error.
+- The main window is created explicitly with a writable WebView2 data directory, falling back through
+  `%LOCALAPPDATA%`, the executable folder and the temp directory instead of failing the setup hook.
+- Startup problems are written to `codeatlas-startup.log` in three locations, mirrored to stderr and, when fatal,
+  raised in a message box, so a GUI build can no longer fail silently.
+- Monaco is loaded on demand, which keeps a failure inside the editor from blanking the whole window, and the
+  unresolvable Node-only `web-worker` reference from elkjs is aliased instead of left in the bundle.
+- A boot-time error in the frontend is rendered into the window with its stack trace instead of leaving a dark page.
+
 ### Known limitations
 
 - Structural parsing instead of full compiler front ends.

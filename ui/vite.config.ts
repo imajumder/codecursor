@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -16,6 +17,13 @@ export default defineConfig({
   plugins: [react()],
   clearScreen: false,
   server: { port: 1420, strictPort: true },
+  resolve: {
+    alias: {
+      // elkjs requires the Node-only "web-worker" package; a browser build does
+      // not need it and must not leave an unresolvable bare import behind.
+      "web-worker": fileURLToPath(new URL("./src/web-worker-shim.ts", import.meta.url)),
+    },
+  },
   build: {
     outDir: "dist",
     target: "chrome110",

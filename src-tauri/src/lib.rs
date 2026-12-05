@@ -241,6 +241,12 @@ fn candidate_database_paths(app: &tauri::AppHandle) -> Vec<PathBuf> {
     if let Ok(directory) = app.path().local_data_dir() {
         candidates.push(directory.join("CodeAtlas").join("codeatlas.db"));
     }
+    if let Some(directory) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(PathBuf::from))
+    {
+        candidates.push(directory.join("codeatlas.db"));
+    }
     candidates.push(std::env::temp_dir().join("CodeAtlas").join("codeatlas.db"));
     candidates
 }
@@ -257,7 +263,10 @@ fn open_database(app: &tauri::AppHandle) -> Result<PathBuf, String> {
             }
         }
         match AppService::open(&candidate) {
-            Ok(_) => return Ok(candidate),
+            Ok(_) => {
+                log_line(&format!("database: {}", candidate.display()));
+                return Ok(candidate);
+            }
             Err(error) => failures.push(format!("{}: {error}", candidate.display())),
         }
     }
@@ -283,6 +292,12 @@ fn webview_data_directories(app: &tauri::AppHandle) -> Vec<PathBuf> {
     if let Ok(directory) = app.path().local_data_dir() {
         candidates.push(directory.join("CodeAtlas").join("webview2"));
     }
+    if let Some(directory) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(PathBuf::from))
+    {
+        candidates.push(directory.join("webview2"));
+    }
     candidates.push(std::env::temp_dir().join("CodeAtlas").join("webview2"));
     candidates
 }
@@ -290,9 +305,28 @@ fn webview_data_directories(app: &tauri::AppHandle) -> Vec<PathBuf> {
 /// Creates the main window, falling back to the next writable browser data
 /// directory when WebView2 cannot start in the preferred one.
 fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
-    let Some(window_config) = app.config().app.windows.first().cloned() else {
+    let Some(mut window_config) = app.config().app.windows.first().cloned() else {
         return Ok(());
     };
+
+    // A packaged build must serve the frontend embedded in the executable. The
+    // generated context only embeds it when the build was not marked as a dev
+    // build, so check what actually landed in the binary instead of relying on a
+    // compile-time flag.
+    let embedded = app
+        .asset_resolver()
+        .get(String::from("index.html"))
+        .is_some();
+    window_config.url = tauri::WebviewUrl::App("index.html".into());
+    log_line(&format!(
+        "frontend: dev={} embedded={} url={:?}",
+        cfg!(dev),
+        embedded,
+        window_config.url
+    ));
+    if cfg!(dev) {
+        log_line("warning: this is a dev build; rebuild with --features custom-protocol to embed the frontend");
+    }
 
     let mut last_error: Option<tauri::Error> = None;
     for candidate in webview_data_directories(app.handle()) {
@@ -305,9 +339,17 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
         }
         let builder =
             tauri::webview::WebviewWindowBuilder::from_config(app.handle(), &window_config)?;
+        log_line(&format!("webview data directory: {}", candidate.display()));
         match builder.data_directory(candidate.clone()).build() {
-            Ok(_) => {
-                eprintln!("CodeAtlas webview data: {}", candidate.display());
+            Ok(window) => {
+                let _ = window.show();
+                let _ = window.set_focus();
+                log_line(&format!(
+                    "window created: title={:?} visible={:?} url={:?}",
+                    window.title(),
+                    window.is_visible(),
+                    window.url().map(|url| url.to_string())
+                ));
                 return Ok(());
             }
             Err(error) => {
@@ -326,30 +368,121 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
     }
 }
 
-/// Records a startup failure where it can still be read on a GUI build.
-fn record_failure(message: &str) {
-    let text = format!("CodeAtlas failed to start: {message}\n");
-    eprintln!("{text}");
-    let path = std::env::temp_dir().join("codeatlas-crash.log");
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        use std::io::Write;
-        let _ = file.write_all(text.as_bytes());
+/// Every location that should receive the startup log, in order of preference.
+fn log_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Ok(directory) = std::env::var("CODEATLAS_LOG_DIR") {
+        if !directory.trim().is_empty() {
+            paths.push(PathBuf::from(directory).join("codeatlas-startup.log"));
+        }
     }
+    if let Some(directory) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(PathBuf::from))
+    {
+        paths.push(directory.join("codeatlas-startup.log"));
+    }
+    if let Ok(directory) = std::env::var("LOCALAPPDATA") {
+        paths.push(
+            PathBuf::from(directory)
+                .join("CodeAtlas")
+                .join("codeatlas-startup.log"),
+        );
+    }
+    paths.push(std::env::temp_dir().join("codeatlas-startup.log"));
+    paths
+}
+
+/// Appends one line to every writable log location. A GUI build has no console,
+/// so this file is the only record of what happened during startup.
+fn log_line(message: &str) {
+    use std::io::Write;
+
+    let line = format!("[codeatlas] {message}\n");
+    eprintln!("{line}");
+    for path in log_paths() {
+        if let Some(parent) = path.parent() {
+            if std::fs::create_dir_all(parent).is_err() {
+                continue;
+            }
+        }
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            let _ = file.write_all(line.as_bytes());
+        }
+    }
+}
+
+fn record_failure(message: &str) {
+    log_line(&format!("failure: {message}"));
+}
+
+/// Shows a native message box, so a windowless failure is still visible.
+#[cfg(windows)]
+fn show_error_dialog(message: &str) {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn MessageBoxW(
+            window: *mut core::ffi::c_void,
+            text: *const u16,
+            caption: *const u16,
+            kind: u32,
+        ) -> i32;
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        std::ffi::OsStr::new(text)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+
+    let body = wide(message);
+    let caption = wide("CodeAtlas could not start");
+    // MB_OK | MB_ICONERROR
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            body.as_ptr(),
+            caption.as_ptr(),
+            0x0000_0010,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn show_error_dialog(message: &str) {
+    eprintln!("{message}");
 }
 
 /// Launch the desktop application.
 pub fn run() {
     std::panic::set_hook(Box::new(|info| record_failure(&info.to_string())));
 
+    log_line(&format!(
+        "start: exe={:?} temp={:?} local={:?}",
+        std::env::current_exe().ok(),
+        std::env::temp_dir(),
+        std::env::var("LOCALAPPDATA").ok()
+    ));
+
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             if let Err(error) = create_main_window(app) {
                 record_failure(&format!("the main window could not be created: {error}"));
+                let hint = log_paths()
+                    .first()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default();
+                show_error_dialog(&format!(
+                    "CodeAtlas could not open its window.\n\n{error}\n\nDetails were written to:\n{hint}"
+                ));
                 return Err(error.into());
             }
 
@@ -394,7 +527,16 @@ pub fn run() {
         .run(tauri::generate_context!());
 
     if let Err(error) = result {
-        record_failure(&error.to_string());
+        record_failure(&format!("the application stopped: {error}"));
+        let hint = log_paths()
+            .first()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        show_error_dialog(&format!(
+            "CodeAtlas stopped unexpectedly.\n\n{error}\n\nDetails were written to:\n{hint}"
+        ));
         std::process::exit(1);
+    } else {
+        log_line("the window was closed");
     }
 }

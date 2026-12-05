@@ -61,9 +61,14 @@ The same thing by hand. The release build embeds the frontend, so it needs no de
 
 ```powershell
 cd src-tauri
-cargo build --release --offline
+cargo build --release --offline --features custom-protocol
 .\target\release\codeatlas-desktop.exe
 ```
+
+`--features custom-protocol` is mandatory. Tauri compiles its `dev` flag when the feature is absent, and every
+`WebviewUrl::App` path then resolves against `build.devUrl`, so the packaged window requests
+`http://localhost:1420` and shows a connection error instead of the bundled interface. The startup log line
+`frontend: dev=false embedded=true` confirms a correct build.
 
 A debug build (`cargo run`) uses `devUrl` from `tauri.conf.json` and therefore needs Vite running on port 1420, in a
 second terminal:
@@ -90,7 +95,7 @@ fake data. Use the CLI to explore the same index without a UI.
 
 ```powershell
 cd ui; npm run build
-cd ../src-tauri; cargo build --offline --release
+cd ../src-tauri; cargo build --offline --release --features custom-protocol
 ```
 
 The release build produces `src-tauri/target/release/codeatlas-desktop.exe`. The installer is built by the hand written
@@ -147,3 +152,4 @@ scripts            icon generation
 | `Failed to setup app: Access is denied (os error 5)` | WebView2 could not create its browser data directory | Start the app outside a sandboxed or restricted terminal; override the location with `CODEATLAS_WEBVIEW_DATA_DIR` |
 | `WebView2 error: WindowsError(HRESULT(0x8000FFFF))` | WebView2 needs child processes and named pipes, which a file sandbox blocks | Launch from Explorer, the Start Menu shortcut or a normal PowerShell window |
 | Blank window, process running | A debug build (`cargo run`) without Vite on port 1420 | Use the release build or `.\dev.ps1` |
+| Window shows `localhost refused to connect` on port 1420 | The release build was made without `--features custom-protocol`, so `tauri` still resolves `WebviewUrl::App` against `devUrl` | Rebuild with `cargo build --release --offline --features custom-protocol`; the log must say `frontend: dev=false` |

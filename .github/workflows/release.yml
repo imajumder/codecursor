@@ -37,7 +37,7 @@ jobs:
 
       - name: Desktop binary
         working-directory: src-tauri
-        run: cargo build --release
+        run: cargo build --release --features custom-protocol
 
       - name: Install NSIS
         run: choco install nsis --no-progress -y

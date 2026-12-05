@@ -2,10 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import App from "./App";
-import { setupMonaco } from "./monaco";
 import "./styles.css";
-
-setupMonaco();
 
 const client = new QueryClient({
   defaultOptions: {
@@ -13,10 +10,15 @@ const client = new QueryClient({
   },
 });
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <QueryClientProvider client={client}>
-      <App />
-    </QueryClientProvider>
-  </React.StrictMode>,
-);
+try {
+  ReactDOM.createRoot(document.getElementById("root")!).render(
+    <React.StrictMode>
+      <QueryClientProvider client={client}>
+        <App />
+      </QueryClientProvider>
+    </React.StrictMode>,
+  );
+} catch (error) {
+  const host = document.getElementById("root");
+  if (host) host.textContent = "CodeAtlas could not render: " + String(error);
+}

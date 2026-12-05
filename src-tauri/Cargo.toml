@@ -7,6 +7,13 @@ license = "MIT OR Apache-2.0"
 
 [workspace]
 
+[features]
+# Production builds must serve the frontend embedded in the binary. Without this
+# feature tauri compiles with its `dev` flag set and every WebviewUrl::App path
+# resolves against build.devUrl, which is why an unfeatured release build asks for
+# http://localhost:1420 instead of the bundled assets.
+custom-protocol = ["tauri/custom-protocol"]
+
 [dependencies]
 codeatlas-app = { path = "../crates/app" }
 codeatlas-core = { path = "../crates/core" }

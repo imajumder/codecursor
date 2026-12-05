@@ -4,6 +4,44 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>CodeAtlas</title>
+    <script>
+      // Runs before the bundle, so a module that fails to load still reports why
+      // instead of leaving an empty dark window.
+      (function () {
+        function report(title, detail) {
+          var host = document.getElementById("root");
+          if (!host) return;
+          host.innerHTML = "";
+          var box = document.createElement("div");
+          box.setAttribute("data-codeatlas-boot-error", "true");
+          box.style.cssText =
+            "padding:32px;box-sizing:border-box;min-height:100vh;background:#0D1117;color:#E5E7EB;" +
+            "font-family:Inter,Segoe UI,system-ui,sans-serif;font-size:14px;line-height:1.6";
+          var heading = document.createElement("h1");
+          heading.textContent = title;
+          heading.style.cssText = "font-size:18px;font-weight:600;margin:0 0 12px;color:#EF4444";
+          var body = document.createElement("pre");
+          body.textContent = detail;
+          body.style.cssText =
+            "white-space:pre-wrap;font-family:JetBrains Mono,Consolas,monospace;font-size:12px;color:#9CA3AF";
+          box.appendChild(heading);
+          box.appendChild(body);
+          host.appendChild(box);
+        }
+        window.addEventListener("error", function (event) {
+          var target = event.target;
+          if (target && target !== window && target.tagName) {
+            report("CodeAtlas could not load a resource", target.tagName + " " + (target.src || target.href || ""));
+            return;
+          }
+          report("CodeAtlas could not start its interface", String((event.error && event.error.stack) || event.message));
+        }, true);
+        window.addEventListener("unhandledrejection", function (event) {
+          var reason = event.reason;
+          report("CodeAtlas could not start its interface", String((reason && reason.stack) || reason));
+        });
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

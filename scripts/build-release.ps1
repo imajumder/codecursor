@@ -26,7 +26,7 @@ try {
         Write-Host "== desktop binary =="
         Push-Location (Join-Path $root "src-tauri")
         try {
-            cargo build --offline --release
+            cargo build --offline --release --features custom-protocol
             if ($LASTEXITCODE -ne 0) { throw "desktop build failed" }
         } finally { Pop-Location }
     }

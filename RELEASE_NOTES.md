@@ -14,6 +14,12 @@ This is the first packaged build of CodeAtlas for Windows x64.
 The installer requires the Microsoft Edge WebView2 runtime. It is present by default on current Windows 10 and 11
 installations; if it is missing the installer stops and links to the Evergreen runtime.
 
+## If the window does not appear
+
+Startup is logged to `codeatlas-startup.log` next to the executable, in `%LOCALAPPDATA%\CodeAtlas\` and in `%TEMP%`.
+A fatal problem also raises a message box naming the error and the log location. The line
+`frontend: dev=false embedded=true` confirms that the interface is served from inside the executable.
+
 ## What you can do
 
 - Add a repository folder, index it, and browse the Overview with real counters, languages and parse status.

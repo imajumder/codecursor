@@ -62,11 +62,16 @@ starts Vite on port 1420 in the background and runs the debug shell against it; 
 `dist\CodeAtlas-Setup-x64.exe`.
 
 The compiled application starts with an empty index. Add a repository folder in the header or in Settings, then
-index it. The database location is picked at startup, first match wins: the `CODEATLAS_DB` environment variable, the
-application data directory (`%APPDATA%\dev.codeatlas.desktop\codeatlas.db`), `%LOCALAPPDATA%\CodeAtlas\codeatlas.db`,
-then a folder under the temp directory. If none of them is writable the window still opens and the reason is shown
-instead of data. Startup failures are appended to `%TEMP%\codeatlas-crash.log` and written to stderr; `run.ps1` prints
-them when the process exits within a few seconds.
+index it. Storage locations are chosen at startup, first match wins:
+
+- database: `CODEATLAS_DB`, `%APPDATA%\dev.codeatlas.desktop\codeatlas.db`, `%LOCALAPPDATA%\CodeAtlas\codeatlas.db`,
+  the folder that holds the executable, then a folder under the temp directory;
+- WebView2 browser data: `CODEATLAS_WEBVIEW_DATA_DIR`, `%LOCALAPPDATA%\dev.codeatlas.desktop\webview2`,
+  `%LOCALAPPDATA%\CodeAtlas\webview2`, the folder that holds the executable, then the temp directory.
+
+If none of them is writable the window still opens and the reason is shown instead of data. Every startup step is
+appended to `codeatlas-startup.log` next to the executable, in `%LOCALAPPDATA%\CodeAtlas\` and in `%TEMP%`; a fatal
+failure also raises a message box naming the error and the log location.
 
 ## Command line
 
