@@ -48,4 +48,4 @@ A fatal problem also raises a message box naming the error and the log location.
 
 ## Checksums
 
-`dist/SHA256SUMS.txt` in the build output contains the checksum of the installer.
+The `SHA256SUMS.txt` asset of this release contains the SHA-256 of the installer.
