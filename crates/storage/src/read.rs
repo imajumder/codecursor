@@ -1,0 +1,444 @@
+//! Read paths used by the application.
+
+use codeatlas_sqlite::{Row, Value};
+
+use crate::types::{
+    CoChange, CommitFileRecord, CommitRecord, EdgeRecord, FileFilter, FileRecord, FileSort,
+    FindingRecord, HotFile, ImportRecord, LanguageStat, RepositoryCounts, SymbolRecord,
+};
+use crate::{Database, Result};
+
+impl Database {
+    /// Aggregate counters for the overview screen.
+    pub fn counts(&self, repository_id: i64) -> Result<RepositoryCounts> {
+        let files = self.files_scalar(
+            "SELECT COUNT(*) FROM files WHERE repository_id = ?1",
+            repository_id,
+        )?;
+        let symbols = self.files_scalar(
+            "SELECT COUNT(*) FROM symbols WHERE repository_id = ?1",
+            repository_id,
+        )?;
+        let imports = self.files_scalar(
+            "SELECT COUNT(*) FROM imports WHERE repository_id = ?1",
+            repository_id,
+        )?;
+        let edges = self.files_scalar(
+            "SELECT COUNT(*) FROM edges WHERE repository_id = ?1",
+            repository_id,
+        )?;
+        let total_lines = self.files_scalar(
+            "SELECT COALESCE(SUM(line_count), 0) FROM files WHERE repository_id = ?1",
+            repository_id,
+        )?;
+        let unresolved_imports = self.files_scalar(
+            "SELECT COUNT(*) FROM imports WHERE repository_id = ?1 AND status = 'unresolved'",
+            repository_id,
+        )?;
+        let external_imports = self.files_scalar(
+            "SELECT COUNT(*) FROM imports WHERE repository_id = ?1 AND status = 'external'",
+            repository_id,
+        )?;
+        let cycle_members = self.files_scalar(
+            "SELECT COUNT(*) FROM files WHERE repository_id = ?1 AND cycle_member = 1",
+            repository_id,
+        )?;
+        Ok(RepositoryCounts {
+            files: files as u32,
+            symbols: symbols as u32,
+            imports: imports as u32,
+            edges: edges as u32,
+            total_lines: total_lines as u64,
+            unresolved_imports: unresolved_imports as u32,
+            external_imports: external_imports as u32,
+            cycle_members: cycle_members as u32,
+        })
+    }
+
+    fn files_scalar(&self, sql: &str, repository_id: i64) -> Result<i64> {
+        Ok(self
+            .connection
+            .query_scalar_i64(sql, &[Value::Integer(repository_id)])?)
+    }
+
+    /// Files and lines per language.
+    pub fn language_stats(&self, repository_id: i64) -> Result<Vec<LanguageStat>> {
+        Ok(self.connection.query_all(
+            "SELECT language, COUNT(*) AS files, COALESCE(SUM(line_count), 0) AS lines
+             FROM files WHERE repository_id = ?1
+             GROUP BY language ORDER BY lines DESC, language",
+            &[Value::Integer(repository_id)],
+            |row| {
+                Ok(LanguageStat {
+                    language: row.text(0)?,
+                    files: row.int(1)? as u32,
+                    lines: row.int(2)? as u64,
+                })
+            },
+        )?)
+    }
+
+    /// Parse status distribution, used to surface analysis gaps honestly.
+    pub fn parse_status_breakdown(&self, repository_id: i64) -> Result<Vec<(String, u32)>> {
+        Ok(self.connection.query_all(
+            "SELECT parse_status, COUNT(*) FROM files WHERE repository_id = ?1
+             GROUP BY parse_status ORDER BY 2 DESC",
+            &[Value::Integer(repository_id)],
+            |row| Ok((row.text(0)?, row.int(1)? as u32)),
+        )?)
+    }
+
+    /// List files with optional filters.
+    pub fn list_files(&self, repository_id: i64, filter: &FileFilter) -> Result<Vec<FileRecord>> {
+        let mut sql = String::from(
+            "SELECT id, path, language, size_bytes, line_count, content_hash, parse_status,
+                symbol_count, imported_count, dependent_count, cycle_member
+             FROM files WHERE repository_id = ?1",
+        );
+        let mut params: Vec<Value> = vec![Value::Integer(repository_id)];
+        if let Some(language) = &filter.language {
+            sql.push_str(" AND language = ?");
+            params.push(Value::Text(language.clone()));
+        }
+        if let Some(directory) = &filter.directory {
+            if !directory.is_empty() {
+                sql.push_str(" AND path LIKE ? ESCAPE '\\'");
+                params.push(Value::Text(format!("{}/%", escape_like(directory))));
+            }
+        }
+        sql.push_str(match filter.sort {
+            FileSort::Path => " ORDER BY path",
+            FileSort::Lines => " ORDER BY line_count DESC, path",
+            FileSort::Size => " ORDER BY size_bytes DESC, path",
+            FileSort::Dependents => " ORDER BY dependent_count DESC, path",
+            FileSort::Dependencies => " ORDER BY imported_count DESC, path",
+        });
+        if let Some(limit) = filter.limit {
+            sql.push_str(" LIMIT ?");
+            params.push(Value::Integer(limit as i64));
+        }
+        Ok(self.connection.query_all(&sql, &params, map_file)?)
+    }
+
+    /// Every file of a repository, ordered by path.
+    pub fn all_files(&self, repository_id: i64) -> Result<Vec<FileRecord>> {
+        self.list_files(repository_id, &FileFilter::new())
+    }
+
+    /// Every symbol of a repository, ordered by file and line.
+    pub fn all_symbols(&self, repository_id: i64) -> Result<Vec<SymbolRecord>> {
+        Ok(self.connection.query_all(
+            "SELECT s.id, s.file_id, f.path, s.name, s.qualified_name, s.kind, s.line_start,
+                s.line_end, s.exported, s.signature
+             FROM symbols s JOIN files f ON f.id = s.file_id
+             WHERE s.repository_id = ?1 ORDER BY f.path, s.line_start",
+            &[Value::Integer(repository_id)],
+            map_symbol,
+        )?)
+    }
+
+    pub fn file_by_path(&self, repository_id: i64, path: &str) -> Result<Option<FileRecord>> {
+        Ok(self.connection.query_optional(
+            "SELECT id, path, language, size_bytes, line_count, content_hash, parse_status,
+                symbol_count, imported_count, dependent_count, cycle_member
+             FROM files WHERE repository_id = ?1 AND path = ?2",
+            &[Value::Integer(repository_id), Value::Text(path.to_string())],
+            map_file,
+        )?)
+    }
+
+    pub fn file_by_id(&self, file_id: i64) -> Result<Option<FileRecord>> {
+        Ok(self.connection.query_optional(
+            "SELECT id, path, language, size_bytes, line_count, content_hash, parse_status,
+                symbol_count, imported_count, dependent_count, cycle_member
+             FROM files WHERE id = ?1",
+            &[Value::Integer(file_id)],
+            map_file,
+        )?)
+    }
+
+    pub fn symbols_for_file(&self, file_id: i64) -> Result<Vec<SymbolRecord>> {
+        Ok(self.connection.query_all(
+            "SELECT s.id, s.file_id, f.path, s.name, s.qualified_name, s.kind, s.line_start,
+                s.line_end, s.exported, s.signature
+             FROM symbols s JOIN files f ON f.id = s.file_id
+             WHERE s.file_id = ?1 ORDER BY s.line_start, s.id",
+            &[Value::Integer(file_id)],
+            map_symbol,
+        )?)
+    }
+
+    pub fn imports_for_file(&self, file_id: i64) -> Result<Vec<ImportRecord>> {
+        Ok(self.connection.query_all(
+            "SELECT i.id, f.path, i.line, i.specifier, i.kind, i.status, i.package,
+                t.path AS target_path, i.detail
+             FROM imports i
+             JOIN files f ON f.id = i.file_id
+             LEFT JOIN files t ON t.id = i.target_file_id
+             WHERE i.file_id = ?1 ORDER BY i.line, i.id",
+            &[Value::Integer(file_id)],
+            map_import,
+        )?)
+    }
+
+    /// Imports with a given resolution status, ordered by file and line.
+    pub fn imports_by_status(&self, repository_id: i64, status: &str) -> Result<Vec<ImportRecord>> {
+        Ok(self.connection.query_all(
+            "SELECT i.id, f.path, i.line, i.specifier, i.kind, i.status, i.package,
+                t.path AS target_path, i.detail
+             FROM imports i
+             JOIN files f ON f.id = i.file_id
+             LEFT JOIN files t ON t.id = i.target_file_id
+             WHERE i.repository_id = ?1 AND i.status = ?2 ORDER BY f.path, i.line",
+            &[
+                Value::Integer(repository_id),
+                Value::Text(status.to_string()),
+            ],
+            map_import,
+        )?)
+    }
+
+    /// Every resolved edge of a repository.
+    pub fn all_edges(&self, repository_id: i64) -> Result<Vec<EdgeRecord>> {
+        Ok(self.connection.query_all(
+            "SELECT s.path, t.path, e.kind, e.line, e.status
+             FROM edges e
+             JOIN files s ON s.id = e.source_file_id
+             JOIN files t ON t.id = e.target_file_id
+             WHERE e.repository_id = ?1 ORDER BY s.path, e.line, t.path",
+            &[Value::Integer(repository_id)],
+            |row| {
+                Ok(EdgeRecord {
+                    source: row.text(0)?,
+                    target: row.text(1)?,
+                    kind: row.text(2)?,
+                    line: row.int(3)? as u32,
+                    status: row.text(4)?,
+                })
+            },
+        )?)
+    }
+
+    /// Most recent commits.
+    pub fn commits(&self, repository_id: i64, limit: usize) -> Result<Vec<CommitRecord>> {
+        Ok(self.connection.query_all(
+            "SELECT id, sha, author, email, committed_at, summary, files_changed, insertions, deletions
+             FROM commits WHERE repository_id = ?1
+             ORDER BY committed_at DESC, id DESC LIMIT ?2",
+            &[Value::Integer(repository_id), Value::Integer(limit as i64)],
+            |row| {
+                Ok(CommitRecord {
+                    id: row.int(0)?,
+                    sha: row.text(1)?,
+                    author: row.text(2)?,
+                    email: row.text(3)?,
+                    committed_at: row.text(4)?,
+                    summary: row.text(5)?,
+                    files_changed: row.int(6)? as u32,
+                    insertions: row.int(7)? as u32,
+                    deletions: row.int(8)? as u32,
+                })
+            },
+        )?)
+    }
+
+    pub fn commit_files(&self, commit_id: i64) -> Result<Vec<CommitFileRecord>> {
+        Ok(self.connection.query_all(
+            "SELECT path, change_type, insertions, deletions FROM commit_files
+             WHERE commit_id = ?1 ORDER BY path",
+            &[Value::Integer(commit_id)],
+            |row| {
+                Ok(CommitFileRecord {
+                    path: row.text(0)?,
+                    change_type: row.text(1)?,
+                    insertions: row.int(2)? as u32,
+                    deletions: row.int(3)? as u32,
+                })
+            },
+        )?)
+    }
+
+    /// Files ordered by commit activity.
+    pub fn hot_files(&self, repository_id: i64, limit: usize) -> Result<Vec<HotFile>> {
+        Ok(self.connection.query_all(
+            "SELECT cf.path, COUNT(*) AS commits, COALESCE(SUM(cf.insertions + cf.deletions), 0) AS churn
+             FROM commit_files cf JOIN commits c ON c.id = cf.commit_id
+             WHERE c.repository_id = ?1
+             GROUP BY cf.path ORDER BY commits DESC, churn DESC, cf.path LIMIT ?2",
+            &[Value::Integer(repository_id), Value::Integer(limit as i64)],
+            |row| {
+                Ok(HotFile {
+                    path: row.text(0)?,
+                    commits: row.int(1)? as u32,
+                    churn: row.int(2)?,
+                })
+            },
+        )?)
+    }
+
+    /// Pairs of files that change in the same commits.
+    pub fn co_changes(&self, repository_id: i64, limit: usize) -> Result<Vec<CoChange>> {
+        Ok(self.connection.query_all(
+            "SELECT a.path, b.path, COUNT(*) AS shared
+             FROM commit_files a
+             JOIN commit_files b ON b.commit_id = a.commit_id AND a.path < b.path
+             JOIN commits c ON c.id = a.commit_id
+             WHERE c.repository_id = ?1
+             GROUP BY a.path, b.path HAVING COUNT(*) > 1
+             ORDER BY shared DESC, a.path, b.path LIMIT ?2",
+            &[Value::Integer(repository_id), Value::Integer(limit as i64)],
+            |row| {
+                Ok(CoChange {
+                    left: row.text(0)?,
+                    right: row.text(1)?,
+                    commits: row.int(2)? as u32,
+                })
+            },
+        )?)
+    }
+
+    /// Commit counts per author.
+    pub fn author_stats(&self, repository_id: i64) -> Result<Vec<(String, u32)>> {
+        Ok(self.connection.query_all(
+            "SELECT author, COUNT(*) FROM commits WHERE repository_id = ?1
+             GROUP BY author ORDER BY 2 DESC, author",
+            &[Value::Integer(repository_id)],
+            |row| Ok((row.text(0)?, row.int(1)? as u32)),
+        )?)
+    }
+
+    /// Stored quality findings, optionally filtered by rule.
+    pub fn findings(
+        &self,
+        repository_id: i64,
+        rule_id: Option<&str>,
+    ) -> Result<Vec<FindingRecord>> {
+        let mut sql = String::from(
+            "SELECT rule_id, severity, path, line, message, detail FROM quality_findings
+             WHERE repository_id = ?1",
+        );
+        let mut params = vec![Value::Integer(repository_id)];
+        if let Some(rule_id) = rule_id {
+            sql.push_str(" AND rule_id = ?");
+            params.push(Value::Text(rule_id.to_string()));
+        }
+        sql.push_str(" ORDER BY rule_id, path, line");
+        Ok(self.connection.query_all(&sql, &params, |row| {
+            Ok(FindingRecord {
+                rule_id: row.text(0)?,
+                severity: row.text(1)?,
+                path: row.text(2)?,
+                line: row.int(3)? as u32,
+                message: row.text(4)?,
+                detail: row.text(5)?,
+            })
+        })?)
+    }
+
+    /// Finding counts grouped by rule and severity.
+    pub fn finding_summary(&self, repository_id: i64) -> Result<Vec<(String, String, u32)>> {
+        Ok(self.connection.query_all(
+            "SELECT rule_id, severity, COUNT(*) FROM quality_findings
+             WHERE repository_id = ?1 GROUP BY rule_id, severity ORDER BY rule_id",
+            &[Value::Integer(repository_id)],
+            |row| Ok((row.text(0)?, row.text(1)?, row.int(2)? as u32)),
+        )?)
+    }
+
+    /// Number of stored commits for a repository.
+    pub fn commit_count(&self, repository_id: i64) -> Result<u32> {
+        let count = self.connection.query_scalar_i64(
+            "SELECT COUNT(*) FROM commits WHERE repository_id = ?1",
+            &[Value::Integer(repository_id)],
+        )?;
+        Ok(count as u32)
+    }
+
+    /// Every import relationship of a repository.
+    pub fn all_imports(&self, repository_id: i64) -> Result<Vec<ImportRecord>> {
+        Ok(self.connection.query_all(
+            "SELECT i.id, f.path, i.line, i.specifier, i.kind, i.status, i.package,
+                t.path AS target_path, i.detail
+             FROM imports i
+             JOIN files f ON f.id = i.file_id
+             LEFT JOIN files t ON t.id = i.target_file_id
+             WHERE i.repository_id = ?1 ORDER BY f.path, i.line",
+            &[Value::Integer(repository_id)],
+            map_import,
+        )?)
+    }
+
+    /// Symbols matching an exact name.
+    pub fn symbols_named(
+        &self,
+        repository_id: i64,
+        name: &str,
+        limit: usize,
+    ) -> Result<Vec<SymbolRecord>> {
+        Ok(self.connection.query_all(
+            "SELECT s.id, s.file_id, f.path, s.name, s.qualified_name, s.kind, s.line_start,
+                s.line_end, s.exported, s.signature
+             FROM symbols s JOIN files f ON f.id = s.file_id
+             WHERE s.repository_id = ?1 AND s.name = ?2
+             ORDER BY f.path LIMIT ?3",
+            &[
+                Value::Integer(repository_id),
+                Value::Text(name.to_string()),
+                Value::Integer(limit as i64),
+            ],
+            map_symbol,
+        )?)
+    }
+}
+
+fn escape_like(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+fn map_file(row: &Row) -> codeatlas_sqlite::Result<FileRecord> {
+    Ok(FileRecord {
+        id: row.int(0)?,
+        path: row.text(1)?,
+        language: row.text(2)?,
+        size_bytes: row.int(3)? as u64,
+        line_count: row.int(4)? as u32,
+        content_hash: row.text(5)?,
+        parse_status: row.text(6)?,
+        symbol_count: row.int(7)? as u32,
+        imported_count: row.int(8)? as u32,
+        dependent_count: row.int(9)? as u32,
+        cycle_member: row.boolean(10)?,
+    })
+}
+
+fn map_symbol(row: &Row) -> codeatlas_sqlite::Result<SymbolRecord> {
+    Ok(SymbolRecord {
+        id: row.int(0)?,
+        file_id: row.int(1)?,
+        path: row.text(2)?,
+        name: row.text(3)?,
+        qualified_name: row.text(4)?,
+        kind: row.text(5)?,
+        line_start: row.int(6)? as u32,
+        line_end: row.int(7)? as u32,
+        exported: row.boolean(8)?,
+        signature: row.opt_text(9)?,
+    })
+}
+
+fn map_import(row: &Row) -> codeatlas_sqlite::Result<ImportRecord> {
+    Ok(ImportRecord {
+        id: row.int(0)?,
+        path: row.text(1)?,
+        line: row.int(2)? as u32,
+        specifier: row.text(3)?,
+        kind: row.text(4)?,
+        status: row.text(5)?,
+        package: row.opt_text(6)?,
+        target: row.opt_text(7)?,
+        detail: row.text(8)?,
+    })
+}

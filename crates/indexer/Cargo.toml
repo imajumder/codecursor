@@ -1,0 +1,22 @@
+[package]
+name = "codeatlas-indexer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Indexing pipeline: scan, analyze, resolve, graph, quality, git and persistence"
+
+[dependencies]
+codeatlas-core = { workspace = true }
+codeatlas-scanner = { workspace = true }
+codeatlas-language = { workspace = true }
+codeatlas-resolver = { workspace = true }
+codeatlas-graph = { workspace = true }
+codeatlas-quality = { workspace = true }
+codeatlas-storage = { workspace = true }
+codeatlas-gitintel = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

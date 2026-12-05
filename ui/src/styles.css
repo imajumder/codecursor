@@ -1,0 +1,60 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: #0d1117;
+  color: #e5e7eb;
+  font-family: Inter, "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: #22303f;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@layer components {
+  .panel {
+    @apply rounded-xl border border-line bg-card;
+  }
+  .panel-pad {
+    @apply rounded-xl border border-line bg-card p-4;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-md border border-line bg-sidebar px-2 py-0.5 text-xs text-muted;
+  }
+  .btn {
+    @apply inline-flex items-center gap-2 rounded-lg border border-line bg-sidebar px-3 py-1.5 text-sm text-ink transition hover:border-primary hover:text-white disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .input {
+    @apply w-full rounded-lg border border-line bg-sidebar px-3 py-1.5 text-sm text-ink outline-none placeholder:text-muted focus:border-primary;
+  }
+  .label {
+    @apply mb-1 block text-xs uppercase tracking-wide text-muted;
+  }
+  .table-row {
+    @apply border-b border-line/60 text-sm hover:bg-sidebar/60;
+  }
+}

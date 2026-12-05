@@ -1,0 +1,33 @@
+# Build output
+/target
+**/target
+/dist
+**/node_modules
+*.pdb
+
+# Local state
+/.codeatlas
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Scratch
+/.scratch
+/ptc-repl-*.js
+
+# Editor
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+Thumbs.db
+
+# Local env
+.env
+.env.local
+# Local tool artefacts
+/ui/.npm-cache
+/ui/install.log
+/ui/build.log
+/src-tauri/gen

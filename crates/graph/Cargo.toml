@@ -1,0 +1,11 @@
+[package]
+name = "codeatlas-graph"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Repository intelligence graph and traversal algorithms"
+
+[dependencies]
+codeatlas-core = { workspace = true }
+codeatlas-resolver = { workspace = true }
+serde = { workspace = true }

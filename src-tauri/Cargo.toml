@@ -1,0 +1,28 @@
+[package]
+name = "codeatlas-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "CodeAtlas desktop application shell"
+license = "MIT OR Apache-2.0"
+
+[workspace]
+
+[dependencies]
+codeatlas-app = { path = "../crates/app" }
+codeatlas-core = { path = "../crates/core" }
+codeatlas-indexer = { path = "../crates/indexer" }
+codeatlas-scanner = { path = "../crates/scanner" }
+codeatlas-storage = { path = "../crates/storage" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 4
+strip = true

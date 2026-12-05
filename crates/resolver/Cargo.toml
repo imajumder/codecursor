@@ -1,0 +1,12 @@
+[package]
+name = "codeatlas-resolver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Import resolution with explicit provenance"
+
+[dependencies]
+codeatlas-core = { workspace = true }
+codeatlas-language = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }

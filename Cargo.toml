@@ -1,0 +1,51 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/sqlite",
+    "crates/scanner",
+    "crates/language",
+    "crates/resolver",
+    "crates/graph",
+    "crates/storage",
+    "crates/search",
+    "crates/gitintel",
+    "crates/quality",
+    "crates/indexer",
+    "crates/ai",
+    "crates/app",
+    "crates/cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+codeatlas-core = { path = "crates/core" }
+codeatlas-sqlite = { path = "crates/sqlite" }
+codeatlas-scanner = { path = "crates/scanner" }
+codeatlas-language = { path = "crates/language" }
+codeatlas-resolver = { path = "crates/resolver" }
+codeatlas-graph = { path = "crates/graph" }
+codeatlas-storage = { path = "crates/storage" }
+codeatlas-search = { path = "crates/search" }
+codeatlas-gitintel = { path = "crates/gitintel" }
+codeatlas-quality = { path = "crates/quality" }
+codeatlas-indexer = { path = "crates/indexer" }
+codeatlas-ai = { path = "crates/ai" }
+codeatlas-app = { path = "crates/app" }
+
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+chrono = { version = "0.4", features = ["serde"] }
+tempfile = "3"
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 4
+strip = true

@@ -1,0 +1,724 @@
+//! The CodeAtlas indexing pipeline.
+//!
+//! One call walks a repository, analyzes every supported file, resolves imports,
+//! builds the dependency graph, evaluates quality rules, collects git history and
+//! persists a consistent snapshot. Every number reported back is derived from the
+//! data that was actually stored: nothing is estimated.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+use std::time::Instant;
+
+use codeatlas_core::{Language, ParseStatus, ScanSettings, SymbolKind};
+use codeatlas_gitintel::{GitError, GitIntelligence};
+use codeatlas_graph::{DependencyGraph, GraphStats};
+use codeatlas_language::ParsedFile;
+use codeatlas_quality::{analyze, FileFact, QualityInput, QualityReport, QualitySettings};
+use codeatlas_resolver::{resolve_repository, ResolutionStats, SourceModule};
+use codeatlas_scanner::{scan_repository, CancellationToken, ScanStats, ScanWarning};
+use codeatlas_storage::types::{
+    IndexPayload, IndexRunCounters, IndexedCommit, IndexedCommitFile, IndexedEdge, IndexedFile,
+    IndexedFinding, IndexedImport, IndexedSymbol, LanguageStat, SearchRow,
+};
+use codeatlas_storage::Database;
+use serde::{Deserialize, Serialize};
+
+/// Errors raised while indexing.
+#[derive(Debug, thiserror::Error)]
+pub enum IndexError {
+    #[error("{0}")]
+    Core(#[from] codeatlas_core::Error),
+
+    #[error(transparent)]
+    Storage(#[from] codeatlas_storage::StorageError),
+
+    #[error("cannot serialize index options: {0}")]
+    Serialize(#[from] serde_json::Error),
+}
+
+pub type Result<T, E = IndexError> = std::result::Result<T, E>;
+
+/// Stages reported to the UI while indexing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    Scanning,
+    Parsing,
+    Resolving,
+    Graphing,
+    Quality,
+    Git,
+    Storing,
+    Done,
+}
+
+impl Stage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Stage::Scanning => "scanning",
+            Stage::Parsing => "parsing",
+            Stage::Resolving => "resolving",
+            Stage::Graphing => "graphing",
+            Stage::Quality => "quality",
+            Stage::Git => "git",
+            Stage::Storing => "storing",
+            Stage::Done => "done",
+        }
+    }
+}
+
+/// Progress tick for long running index runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndexProgress {
+    pub stage: String,
+    pub processed: usize,
+    pub total: usize,
+    pub message: String,
+}
+
+impl IndexProgress {
+    fn new(stage: Stage, processed: usize, total: usize, message: impl Into<String>) -> Self {
+        Self {
+            stage: stage.as_str().to_string(),
+            processed,
+            total,
+            message: message.into(),
+        }
+    }
+}
+
+/// Options controlling an index run.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IndexOptions {
+    pub scan: ScanSettings,
+    pub quality: QualitySettings,
+    pub include_git: bool,
+    pub git_max_commits: usize,
+    pub analyze_files: bool,
+}
+
+impl Default for IndexOptions {
+    fn default() -> Self {
+        Self {
+            scan: ScanSettings::default(),
+            quality: QualitySettings::default(),
+            include_git: true,
+            git_max_commits: 200,
+            analyze_files: true,
+        }
+    }
+}
+
+/// Git history summary stored with the run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitSummary {
+    pub is_repository: bool,
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub commits: u32,
+    pub truncated: bool,
+    pub error: Option<String>,
+}
+
+/// Report returned after a successful run.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IndexReport {
+    pub repository_id: i64,
+    pub run_id: i64,
+    pub root: String,
+    pub name: String,
+    pub counters: IndexRunCounters,
+    pub languages: Vec<LanguageStat>,
+    pub resolution: ResolutionStats,
+    pub graph: GraphStats,
+    pub quality: QualityReport,
+    pub git: GitSummary,
+    pub scan: ScanStats,
+    pub diagnostics: Vec<String>,
+    pub warnings: Vec<String>,
+    pub duration_ms: u64,
+}
+
+/// Everything produced before persistence, kept separate so it can be tested.
+pub struct IndexSnapshot {
+    pub payload: IndexPayload,
+    pub commits: Vec<IndexedCommit>,
+    pub in_memory_parse: Vec<ParseStatus>,
+    pub counters: IndexRunCounters,
+    pub languages: Vec<LanguageStat>,
+    pub resolution: ResolutionStats,
+    pub graph: GraphStats,
+    pub quality: QualityReport,
+    pub git: GitSummary,
+    pub scan: ScanStats,
+    pub diagnostics: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Run the full pipeline for one repository root.
+pub fn index_repository(
+    root: &Path,
+    database: &Database,
+    options: &IndexOptions,
+    cancel: &CancellationToken,
+    mut progress: impl FnMut(IndexProgress),
+) -> Result<IndexReport> {
+    let started = Instant::now();
+    let canonical_path = codeatlas_scanner::validate_repository(root)?;
+    let root_string = normalize_root(&canonical_path);
+    let name = repository_name(&canonical_path);
+    let repository = database.upsert_repository(&root_string, &name)?;
+    let run_id = database.begin_run(repository.id, &serde_json::to_string(options)?)?;
+
+    let outcome = build_snapshot(&canonical_path, options, cancel, &mut progress);
+    let snapshot = match outcome {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            let counters = IndexRunCounters::default();
+            let message = error.to_string();
+            database
+                .finish_run(run_id, "failed", &counters, Some(&message))
+                .ok();
+            database
+                .mark_repository_indexed(repository.id, "failed")
+                .ok();
+            return Err(error);
+        }
+    };
+
+    progress(IndexProgress::new(
+        Stage::Storing,
+        0,
+        0,
+        "writing index snapshot",
+    ));
+    database.store_index(repository.id, &snapshot.payload)?;
+    if !snapshot.commits.is_empty() {
+        database.store_commits(repository.id, &snapshot.commits)?;
+    }
+    database.finish_run(run_id, "success", &snapshot.counters, None)?;
+    database.mark_repository_indexed(repository.id, "success")?;
+    progress(IndexProgress::new(Stage::Done, 0, 0, "index complete"));
+
+    Ok(IndexReport {
+        repository_id: repository.id,
+        run_id,
+        root: root_string,
+        name,
+        counters: snapshot.counters,
+        languages: snapshot.languages,
+        resolution: snapshot.resolution,
+        graph: snapshot.graph,
+        quality: snapshot.quality,
+        git: snapshot.git,
+        scan: snapshot.scan,
+        diagnostics: snapshot.diagnostics,
+        warnings: snapshot.warnings,
+        duration_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
+/// Stable key used to identify a repository folder across runs.
+pub fn repository_key(path: &Path) -> String {
+    normalize_root(path)
+}
+
+fn normalize_root(path: &Path) -> String {
+    let raw = path.display().to_string();
+    let replaced = raw.replace('\\', "/");
+    match replaced.strip_suffix('/') {
+        Some(trimmed) if !trimmed.is_empty() => trimmed.to_string(),
+        _ => replaced,
+    }
+}
+
+fn repository_name(path: &Path) -> String {
+    path.file_name()
+        .map(|value| value.to_string_lossy().to_string())
+        .unwrap_or_else(|| normalize_root(path))
+}
+
+/// Build the snapshot without touching the database.
+pub fn build_snapshot(
+    root: &Path,
+    options: &IndexOptions,
+    cancel: &CancellationToken,
+    progress: &mut dyn FnMut(IndexProgress),
+) -> Result<IndexSnapshot> {
+    let started = Instant::now();
+    progress(IndexProgress::new(
+        Stage::Scanning,
+        0,
+        0,
+        "walking repository",
+    ));
+    let outcome = scan_repository(root, &options.scan, cancel, |tick| {
+        progress(IndexProgress::new(
+            Stage::Scanning,
+            tick.files_seen,
+            tick.files_seen,
+            tick.current_path.clone(),
+        ));
+    })?;
+
+    let mut diagnostics: Vec<String> = Vec::new();
+    let warnings: Vec<String> = outcome
+        .warnings
+        .iter()
+        .map(|warning: &ScanWarning| format!("{}: {}", warning.path, warning.message))
+        .collect();
+
+    let total_files = outcome.files.len();
+    let mut parsed: Vec<Option<ParsedFile>> = Vec::with_capacity(total_files);
+    let mut parse_statuses: Vec<ParseStatus> = Vec::with_capacity(total_files);
+    let mut contents_parsed = 0usize;
+
+    progress(IndexProgress::new(
+        Stage::Parsing,
+        0,
+        total_files,
+        "analyzing files",
+    ));
+    for (index, file) in outcome.files.iter().enumerate() {
+        if cancel.is_cancelled() {
+            return Err(codeatlas_core::Error::Cancelled.into());
+        }
+        if index % 64 == 0 {
+            progress(IndexProgress::new(
+                Stage::Parsing,
+                index,
+                total_files,
+                file.path.clone(),
+            ));
+        }
+        if file.is_binary {
+            parsed.push(None);
+            parse_statuses.push(ParseStatus::Skipped);
+            continue;
+        }
+        if file.too_large {
+            parsed.push(None);
+            parse_statuses.push(ParseStatus::TooLarge);
+            continue;
+        }
+        if !options.analyze_files {
+            parsed.push(None);
+            parse_statuses.push(ParseStatus::Skipped);
+            continue;
+        }
+        let analyzed = match language_supported(file.language) {
+            true => {
+                let full = root.join(&file.path);
+                match fs::read_to_string(&full) {
+                    Ok(source) => {
+                        let result =
+                            codeatlas_language::analyze(&file.path, &source, file.language);
+                        match result {
+                            Some(analyzed) => {
+                                for diagnostic in &analyzed.diagnostics {
+                                    if diagnostics.len() < 200 {
+                                        diagnostics.push(format!(
+                                            "{}:{} {}",
+                                            file.path, diagnostic.line, diagnostic.message
+                                        ));
+                                    }
+                                }
+                                contents_parsed += 1;
+                                parse_statuses.push(analyzed.status);
+                                Some(analyzed)
+                            }
+                            None => {
+                                parse_statuses.push(ParseStatus::Unsupported);
+                                None
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        if diagnostics.len() < 200 {
+                            diagnostics
+                                .push(format!("{}: cannot read file ({})", file.path, error));
+                        }
+                        parse_statuses.push(ParseStatus::Skipped);
+                        None
+                    }
+                }
+            }
+            false => {
+                parse_statuses.push(ParseStatus::Unsupported);
+                None
+            }
+        };
+        parsed.push(analyzed);
+    }
+
+    let paths: Vec<String> = outcome.files.iter().map(|file| file.path.clone()).collect();
+    let modules: Vec<SourceModule<'_>> = outcome
+        .files
+        .iter()
+        .zip(parsed.iter())
+        .filter_map(|(file, analyzed)| {
+            analyzed.as_ref().map(|parsed| SourceModule {
+                path: &file.path,
+                language: file.language,
+                parsed,
+            })
+        })
+        .collect();
+
+    progress(IndexProgress::new(
+        Stage::Resolving,
+        0,
+        modules.len(),
+        "resolving imports",
+    ));
+    let resolution = resolve_repository(&paths, &modules);
+
+    progress(IndexProgress::new(
+        Stage::Graphing,
+        0,
+        paths.len(),
+        "building graph",
+    ));
+    let graph = DependencyGraph::build(&paths, &resolution.imports);
+    let graph_stats = graph.stats();
+    let mut cycle_members: BTreeSet<String> = BTreeSet::new();
+    for cycle in graph.cycles() {
+        for file in &cycle.files {
+            cycle_members.insert(file.clone());
+        }
+    }
+
+    let mut git = GitSummary::default();
+    let mut commits: Vec<IndexedCommit> = Vec::new();
+    if options.include_git {
+        progress(IndexProgress::new(Stage::Git, 0, 0, "reading git history"));
+        match codeatlas_gitintel::inspect(root, options.git_max_commits) {
+            Ok(history) => {
+                git = summarize_git(&history);
+                commits = convert_commits(history);
+            }
+            Err(GitError::NotAvailable) => {
+                git.error = Some("git executable not found on PATH".to_string());
+            }
+            Err(error) => {
+                git.error = Some(error.to_string());
+            }
+        }
+    }
+
+    let hot_files: Vec<(String, u32)> = {
+        let mut counter: BTreeMap<String, u32> = BTreeMap::new();
+        for commit in &commits {
+            for file in &commit.files {
+                *counter.entry(file.path.clone()).or_insert(0) += 1;
+            }
+        }
+        let mut listed: Vec<(String, u32)> = counter.into_iter().collect();
+        listed.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+        listed.truncate(50);
+        listed
+    };
+
+    progress(IndexProgress::new(
+        Stage::Quality,
+        0,
+        paths.len(),
+        "evaluating quality rules",
+    ));
+    let quality = {
+        let facts: Vec<FileFact<'_>> = outcome
+            .files
+            .iter()
+            .zip(parsed.iter())
+            .map(|(file, analyzed)| FileFact {
+                path: &file.path,
+                language: file.language,
+                line_count: file.line_count,
+                parse_status: match analyzed {
+                    Some(parsed_file) => parsed_file.status,
+                    None => ParseStatus::Unsupported,
+                },
+                symbols: analyzed
+                    .as_ref()
+                    .map(|value| value.symbols.as_slice())
+                    .unwrap_or(&[]),
+                imports: analyzed
+                    .as_ref()
+                    .map(|value| value.imports.as_slice())
+                    .unwrap_or(&[]),
+                exports: analyzed
+                    .as_ref()
+                    .map(|value| value.exports.as_slice())
+                    .unwrap_or(&[]),
+                is_test: is_test_path(&file.path),
+            })
+            .collect();
+        analyze(&QualityInput {
+            files: facts,
+            graph: &graph,
+            imports: &resolution.imports,
+            hot_files: &hot_files,
+            settings: &options.quality,
+        })
+    };
+
+    // Build the persistence payload.
+    let mut symbols: Vec<IndexedSymbol> = Vec::new();
+    let mut imports: Vec<IndexedImport> = Vec::new();
+    let mut edges: Vec<IndexedEdge> = Vec::new();
+    let mut search_rows: Vec<SearchRow> = Vec::new();
+    let mut files: Vec<IndexedFile> = Vec::with_capacity(total_files);
+
+    let mut edges_by_source: BTreeMap<&str, u32> = BTreeMap::new();
+    for import in &resolution.imports {
+        if import.is_edge() {
+            *edges_by_source.entry(import.importer.as_str()).or_insert(0) += 1;
+            if let Some(target) = &import.target {
+                edges.push(IndexedEdge {
+                    source: import.importer.clone(),
+                    target: target.clone(),
+                    kind: import.import_kind.clone(),
+                    line: import.line,
+                    status: import.status.as_str().to_string(),
+                });
+            }
+        }
+    }
+
+    for (file, analyzed) in outcome.files.iter().zip(parsed.iter()) {
+        let symbol_count = analyzed
+            .as_ref()
+            .map(|value| value.symbols.len() as u32)
+            .unwrap_or(0);
+        let imported_count = edges_by_source
+            .get(file.path.as_str())
+            .copied()
+            .unwrap_or(0);
+        let dependent_count = graph.dependents(&file.path).len() as u32;
+        let parse_status = match analyzed {
+            Some(parsed_file) => parsed_file.status,
+            None => ParseStatus::Unsupported,
+        };
+        files.push(IndexedFile {
+            path: file.path.clone(),
+            language: file.language.as_str().to_string(),
+            size_bytes: file.size_bytes,
+            line_count: file.line_count,
+            content_hash: file.content_hash.clone().unwrap_or_default(),
+            parse_status: parse_status.as_str().to_string(),
+            symbol_count,
+            imported_count,
+            dependent_count,
+            cycle_member: cycle_members.contains(&file.path),
+        });
+
+        search_rows.push(SearchRow {
+            kind: "file".to_string(),
+            path: file.path.clone(),
+            name: file_base_name(&file.path).to_string(),
+            detail: file.language.as_str().to_string(),
+        });
+
+        if let Some(analyzed) = analyzed {
+            for symbol in analyzed.symbols.iter() {
+                let parent = symbol.parent;
+                symbols.push(IndexedSymbol {
+                    path: file.path.clone(),
+                    name: symbol.name.clone(),
+                    qualified_name: symbol.qualified_name.clone(),
+                    kind: symbol_kind(symbol.kind).to_string(),
+                    line_start: symbol.line_start,
+                    line_end: symbol.line_end,
+                    exported: symbol.exported,
+                    signature: symbol.signature.clone(),
+                    parent,
+                });
+                search_rows.push(SearchRow {
+                    kind: "symbol".to_string(),
+                    path: file.path.clone(),
+                    name: symbol.name.clone(),
+                    detail: symbol_kind(symbol.kind).to_string(),
+                });
+            }
+            for import in &analyzed.imports {
+                search_rows.push(SearchRow {
+                    kind: "import".to_string(),
+                    path: file.path.clone(),
+                    name: import.specifier.clone(),
+                    detail: import.kind.as_str().to_string(),
+                });
+            }
+        }
+    }
+
+    for import in &resolution.imports {
+        imports.push(IndexedImport {
+            path: import.importer.clone(),
+            line: import.line,
+            specifier: import.specifier.clone(),
+            kind: import.import_kind.clone(),
+            status: import.status.as_str().to_string(),
+            package: import.package.clone(),
+            target: import.target.clone(),
+            detail: import.detail.clone(),
+        });
+    }
+
+    let findings: Vec<IndexedFinding> = quality
+        .findings
+        .iter()
+        .map(|finding| IndexedFinding {
+            rule_id: finding.rule_id.clone(),
+            severity: finding.severity.clone(),
+            path: finding.path.clone(),
+            line: finding.line,
+            message: finding.message.clone(),
+            detail: finding.detail.clone(),
+        })
+        .collect();
+
+    let languages = language_stats(&files);
+    let counters = IndexRunCounters {
+        files_indexed: files.len() as u32,
+        symbols_indexed: symbols.len() as u32,
+        imports_indexed: imports.len() as u32,
+        edges_indexed: edges.len() as u32,
+        unresolved_imports: resolution.stats.unresolved as u32,
+        external_imports: resolution.stats.external as u32,
+        duration_ms: started.elapsed().as_millis() as u64,
+    };
+
+    if diagnostics.is_empty() && contents_parsed == 0 && total_files > 0 {
+        diagnostics
+            .push("no files could be analyzed; see the supported languages list".to_string());
+    }
+
+    Ok(IndexSnapshot {
+        payload: IndexPayload {
+            files,
+            symbols,
+            imports,
+            edges,
+            findings,
+            search_rows,
+        },
+        commits,
+        in_memory_parse: parse_statuses,
+        counters,
+        languages,
+        resolution: resolution.stats.clone(),
+        graph: graph_stats,
+        quality,
+        git,
+        scan: outcome.stats.clone(),
+        diagnostics,
+        warnings,
+    })
+}
+
+fn language_stats(files: &[IndexedFile]) -> Vec<LanguageStat> {
+    let mut accumulator: BTreeMap<String, (u32, u64)> = BTreeMap::new();
+    for file in files {
+        let entry = accumulator.entry(file.language.clone()).or_insert((0, 0));
+        entry.0 += 1;
+        entry.1 += file.line_count as u64;
+    }
+    let mut stats: Vec<LanguageStat> = accumulator
+        .into_iter()
+        .map(|(language, (files, lines))| LanguageStat {
+            language,
+            files,
+            lines,
+        })
+        .collect();
+    stats.sort_by(|left, right| {
+        right
+            .lines
+            .cmp(&left.lines)
+            .then_with(|| left.language.cmp(&right.language))
+    });
+    stats
+}
+
+fn summarize_git(history: &GitIntelligence) -> GitSummary {
+    GitSummary {
+        is_repository: history.is_repository,
+        head: history.head.clone(),
+        branch: history.branch.clone(),
+        commits: history.commit_count() as u32,
+        truncated: history.truncated,
+        error: None,
+    }
+}
+
+fn convert_commits(history: GitIntelligence) -> Vec<IndexedCommit> {
+    history
+        .commits
+        .into_iter()
+        .map(|commit| {
+            let files: Vec<IndexedCommitFile> = commit
+                .files
+                .into_iter()
+                .map(|file| IndexedCommitFile {
+                    path: file.path,
+                    change_type: file.change_type,
+                    insertions: file.insertions,
+                    deletions: file.deletions,
+                })
+                .collect();
+            IndexedCommit {
+                sha: commit.sha,
+                author: commit.author,
+                email: commit.email,
+                committed_at: commit.committed_at,
+                summary: commit.summary,
+                files_changed: files.len() as u32,
+                insertions: commit.insertions,
+                deletions: commit.deletions,
+                files,
+            }
+        })
+        .collect()
+}
+
+fn language_supported(language: Language) -> bool {
+    matches!(
+        language,
+        Language::JavaScript
+            | Language::Jsx
+            | Language::TypeScript
+            | Language::Tsx
+            | Language::Python
+            | Language::Rust
+    )
+}
+
+fn file_base_name(path: &str) -> &str {
+    match path.rsplit('/').next() {
+        Some(name) => name,
+        None => path,
+    }
+}
+
+fn is_test_path(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    let segments: Vec<&str> = lower.split('/').collect();
+    let directories = &segments[..segments.len().saturating_sub(1)];
+    if directories
+        .iter()
+        .any(|segment| matches!(*segment, "test" | "tests" | "__tests__" | "spec" | "e2e"))
+    {
+        return true;
+    }
+    let name = segments.last().copied().unwrap_or("");
+    name.contains(".test.")
+        || name.contains(".spec.")
+        || name.starts_with("test_")
+        || name.ends_with("_test.py")
+        || name.ends_with("_test.rs")
+}
+
+fn symbol_kind(kind: SymbolKind) -> &'static str {
+    kind.as_str()
+}

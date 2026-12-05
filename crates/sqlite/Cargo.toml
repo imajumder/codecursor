@@ -1,0 +1,9 @@
+[package]
+name = "codeatlas-sqlite"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Minimal safe SQLite bindings over the Windows winsqlite3 system library"
+
+[dependencies]
+thiserror = { workspace = true }

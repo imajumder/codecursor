@@ -1,5 +1,122 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="src-tauri/icons/icon.svg" width="72" height="72" alt="">
 
-# repothink
+# CodeAtlas
 
-Created in DeepAI Code.
+**See the architecture behind the code.**
+
+CodeAtlas is a local-first developer intelligence platform for Windows. Point it at a repository and it builds a
+Repository Intelligence Graph: every file, symbol, import and dependency edge, resolved with explicit provenance.
+The desktop application, the command line interface and the test suite all read the same index database, so the
+numbers you see in the UI are the numbers the analysers computed.
+
+- Runs entirely on your machine. No account, no telemetry, no network calls unless you explicitly enable a model provider.
+- Works offline, including with no AI provider configured at all.
+- Never invents edges, symbols or metrics: unresolved imports stay unresolved and are reported as such.
+
+---
+
+## Features
+
+| Area | What it does |
+| --- | --- |
+| Repository scanning | Walks the working tree, honours exclude rules and a hand written `.gitignore` matcher, hashes files and classifies languages |
+| Parsing | Structural token based analysers for TypeScript, TSX, JavaScript, JSX, Python, Rust, JSON, CSS, SCSS, HTML, Markdown, Shell, TOML, YAML and SQL |
+| Import resolution | Resolves relative files, index files, aliases, Rust modules, Python packages and workspace crates; classifies each import as resolved, partially resolved, unresolved, external or ambiguous |
+| Repository Intelligence Graph | Path based dependency graph with cycles (strongly connected components), hubs, entry points, isolated files and neighbourhood queries |
+| Architecture view | Interactive graph rendered with Cytoscape and an ELK layered layout, coloured by language, sized by dependents, cycle members highlighted |
+| Impact analysis | Direct and transitive dependents of a file, grouped by depth, with the cycles a change could travel through |
+| Search | SQLite FTS5 index over files, symbols and imports with `kind:`, `lang:` and `path:` filters and prefix matching |
+| Git intelligence | Commits, per file churn, hotspots, co-change pairs and author counts read from the git CLI |
+| Quality | Eleven rules evaluated against indexed facts, aggregated into a health score |
+| AI assistant | Answers grounded in a context bundle built from the index; uses a configured model provider or answers from the index alone and says which |
+
+## Screens
+
+Overview, Architecture, Explorer, Search, Impact Analysis, Git Intelligence, Quality, AI Assistant, Documentation and
+Settings. The palette is the documented dark theme: canvas `#0D1117`, sidebar `#121923`, cards `#182230`, primary
+`#3B82F6`, secondary `#8B5CF6`, success `#22C55E`, warning `#F59E0B`, error `#EF4444`.
+
+## Requirements
+
+- Windows 10 or newer (x64)
+- WebView2 runtime (installed by default on current Windows 10/11)
+- For building: Rust 1.80 or newer with the MSVC toolchain, Node.js 20 or newer
+- For git intelligence: a `git` executable on `PATH` (optional; without it the rest of the application still works)
+
+## Quick start
+
+```powershell
+# 1. install the UI dependencies and build the frontend
+cd ui
+npm install
+npm run build
+cd ..
+
+# 2. build and run the desktop application
+cd src-tauri
+cargo build --release
+# or, for a development session with hot reload of the frontend
+cargo run
+```
+
+The compiled application starts with an empty index. Add a repository folder in the header or in Settings, then
+index it. The index database lives in the application data directory (`%APPDATA%\dev.codeatlas.desktop\codeatlas.db`
+for the bundled application).
+
+## Command line
+
+The `codeatlas` binary exposes the same service layer without a UI:
+
+```powershell
+cargo run --release -p codeatlas-cli -- index . 
+cargo run --release -p codeatlas-cli -- overview .
+cargo run --release -p codeatlas-cli -- search . "kind:symbol DependencyGraph"
+cargo run --release -p codeatlas-cli -- impact . crates/graph/src/lib.rs --depth 4
+cargo run --release -p codeatlas-cli -- quality . --limit 20
+cargo run --release -p codeatlas-cli -- git . --limit 20
+cargo run --release -p codeatlas-cli -- ask . "which files form dependency cycles?"
+```
+
+Add `--json` to any command for machine readable output, and `--db <path>` to use a specific database file.
+
+## Configuration
+
+Index settings are stored per repository:
+
+- `excluded_directories` and `excluded_patterns` (defaults cover `.git`, `node_modules`, `target`, `dist`, `build`, `.venv`, `__pycache__`)
+- `max_file_size_bytes` (2 MiB default), `max_files` (200 000 default)
+- `respect_gitignore`, `include_hidden`, `follow_symlinks`
+
+Assistant settings are stored in the same database:
+
+- provider: `ollama` (default `http://127.0.0.1:11434`), `open_ai_compatible` (default `http://127.0.0.1:1234/v1`) or `groq`
+- model name, temperature, maximum tokens and request timeout
+The assistant is disabled by default.
+
+## Documentation
+
+- [ARCHITECTURE.md](ARCHITECTURE.md) - crates, pipeline, schema, algorithms and every documented substitution
+- [DEVELOPMENT.md](DEVELOPMENT.md) - build, test, release and troubleshooting
+- [PROJECT_STATUS.md](PROJECT_STATUS.md) - current implementation status and verified test results
+- [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md)
+
+## Verified limitations
+
+These are properties of the current build, documented instead of hidden:
+
+1. **Structural parsing.** Parsing recognises imports, exports, declarations, call shapes and inheritance refs with
+   language specific tokenisers rather than a full compiler front end. Files that use syntax the tokeniser cannot
+   follow are reported with `partial` or `syntax errors` parse status and a diagnostic, never with invented symbols.
+2. **No native file system watcher.** Change detection on disk polls file metadata; the index is refreshed when a run
+   is started.
+3. **Plain HTTP model transport.** The HTTP client speaks HTTP/1.1 without a TLS stack, so `https://` base URLs are
+   rejected with an explicit `TlsUnsupported` error. Local runtimes (Ollama, LM Studio, llama.cpp, vLLM) work over
+   HTTP; hosted endpoints need a local HTTP proxy.
+4. **Storage engine.** Persistence talks to the SQLite library shipped with Windows (`winsqlite3.dll`), including FTS5,
+   through a small FFI layer.
+5. **Git history needs the git executable.** CodeAtlas runs `git` with a fixed argument list and never modifies the
+   repository.
+
+## License
+
+MIT OR Apache-2.0. See [LICENSE](LICENSE).

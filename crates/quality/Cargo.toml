@@ -1,0 +1,13 @@
+[package]
+name = "codeatlas-quality"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deterministic code quality rules evaluated over indexed data"
+
+[dependencies]
+codeatlas-core = { workspace = true }
+codeatlas-language = { workspace = true }
+codeatlas-resolver = { workspace = true }
+codeatlas-graph = { workspace = true }
+serde = { workspace = true }
