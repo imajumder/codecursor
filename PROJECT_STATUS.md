@@ -11,11 +11,11 @@ says so.
 | --- | --- | --- |
 | Workspace tests | `cargo test --workspace --offline` | **127 passed, 0 failed** |
 | Desktop shell | `cargo build --offline` in `src-tauri` | success |
-| Desktop release | `cargo build --offline --release` in `src-tauri` | success, `codeatlas-desktop.exe` 10 437 120 bytes |
+| Desktop release | `cargo build --offline --release` in `src-tauri` | success, `codeatlas-desktop.exe` 10 479 104 bytes |
 | Frontend type check | `npm run typecheck` in `ui` | success |
 | Frontend bundle | `npm run build` in `ui` | success: entry 55 kB, react 152 kB, vendor 43 kB, charts 1.0 MB, graph 1.8 MB, monaco 2.8 MB plus its worker |
 | Command contract | `node scripts/check-contract.mjs` in `ui` | 17 commands, 17 invocations, no drift |
-| Installer | `makensis scripts/installer.nsi` (NSIS 3.13) | success, `dist/CodeAtlas-Setup-x64.exe` 2 276 343 bytes, SHA-256 `4B74512A710092A3A623FD085A27838E3576348E7E09ADB2B5C15A05E0AB64E1` |
+| Installer | `makensis scripts/installer.nsi` (NSIS 3.13) | success, `dist/CodeAtlas-Setup-x64.exe` 2 276 655 bytes, SHA-256 `E0687FAD2ED651650E063649E2A0A5A3EB224A8FB8C991FC44B708472913384C` |
 | CLI end to end | `cargo run -p codeatlas-cli -- index .` etc. | works on this repository: 114 files, 1434 symbols, 330 imports, 86 edges, 148 findings |
 | Formatting | `cargo fmt --all --check` | clean |
 | Lints | `cargo clippy --offline --workspace --all-targets` | clean, no warnings |
