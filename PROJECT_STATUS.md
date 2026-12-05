@@ -11,11 +11,11 @@ says so.
 | --- | --- | --- |
 | Workspace tests | `cargo test --workspace --offline` | **127 passed, 0 failed** |
 | Desktop shell | `cargo build --offline` in `src-tauri` | success |
-| Desktop release | `cargo build --offline --release --features custom-protocol` in `src-tauri` | success, `codeatlas-desktop.exe` 11 992 064 bytes |
+| Desktop release | `cargo build --offline --release --features custom-protocol` in `src-tauri` | success, `codeatlas-desktop.exe` 11 982 336 bytes |
 | Frontend type check | `npm run typecheck` in `ui` | success |
 | Frontend bundle | `npm run build` in `ui` | success: entry 55 kB, react 152 kB, vendor 43 kB, charts 1.0 MB, graph 1.8 MB, monaco 2.8 MB plus its worker |
-| Command contract | `node scripts/check-contract.mjs` in `ui` | 17 commands, 17 invocations, no drift |
-| Installer | `makensis scripts/installer.nsi` (NSIS 3.13) | success, `dist/CodeAtlas-Setup-x64.exe` 3 833 502 bytes, SHA-256 `4FB1326776F32667230160EB72C66F3868CD64CF97D6B2DD3231AF8D3D775FC0` |
+| Command contract | `node ui/scripts/check-contract.mjs` | 17 commands, 17 invocations, 17 return types, no drift |
+| Installer | `makensis scripts/installer.nsi` (NSIS 3.13) | success, `dist/CodeAtlas-Setup-x64.exe` 3 829 598 bytes, SHA-256 `F3B6366712C479316B2B93F09E213CFF7ADD34BC381CCB3397A56D71A4920280` |
 | CLI end to end | `cargo run -p codeatlas-cli -- index .` etc. | works on this repository: 114 files, 1434 symbols, 330 imports, 86 edges, 148 findings |
 | Formatting | `cargo fmt --all --check` | clean |
 | Lints | `cargo clippy --offline --workspace --all-targets` | clean, no warnings |

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Component, type ReactNode } from "react";
 import { AlertTriangle, Info } from "lucide-react";
 import { BACKEND_HINT, backendAvailable } from "./api";
 
@@ -80,6 +80,36 @@ export function BackendNotice() {
       </div>
     </div>
   );
+}
+
+/**
+ * Keeps a rendering mistake inside one screen: the navigation and the repository
+ * selector stay usable, and switching to another screen clears the message.
+ */
+export class ViewBoundary extends Component<{ children: ReactNode; view: string }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidUpdate(previous: { view: string }) {
+    if (previous.view !== this.props.view && this.state.error) {
+      this.setState({ error: null });
+    }
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <ErrorBox
+          title="This screen could not be drawn"
+          message={this.state.error.message + " Switch to another screen and come back, or reindex the repository."}
+        />
+      );
+    }
+    return this.props.children;
+  }
 }
 
 export function Badge(props: { children: ReactNode; tone?: string }) {

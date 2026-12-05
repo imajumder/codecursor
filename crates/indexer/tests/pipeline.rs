@@ -138,6 +138,30 @@ fn indexes_a_repository_end_to_end() {
 }
 
 #[test]
+fn report_crosses_the_boundary_unwrapped() {
+    // The interface reads counters.files_indexed, resolution.resolved and quality.score
+    // straight from the command result, so the report must not be wrapped in an envelope
+    // when it is serialised for the frontend.
+    let temp = fixture();
+    let database = Database::open_in_memory().expect("database");
+    let cancel = CancellationToken::new();
+    let report =
+        index_repository(temp.path(), &database, &options(), &cancel, |_| {}).expect("indexed");
+
+    let json = serde_json::to_value(&report).expect("serialised");
+    assert_eq!(json["counters"]["files_indexed"], serde_json::json!(4));
+    assert_eq!(
+        json["counters"]["symbols_indexed"],
+        serde_json::json!(report.counters.symbols_indexed)
+    );
+    assert!(json["resolution"]["resolved"].is_number());
+    assert!(json["quality"]["score"].is_number());
+    assert!(json["git"]["is_repository"].is_boolean());
+    assert!(json["warnings"].is_array());
+    assert!(json.get("report").is_none());
+}
+
+#[test]
 fn reindexing_replaces_the_snapshot() {
     let temp = fixture();
     let database = Database::open_in_memory().expect("database");

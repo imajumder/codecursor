@@ -14,7 +14,7 @@ use codeatlas_app::{
 use codeatlas_indexer::{IndexOptions, IndexReport};
 use codeatlas_scanner::CancellationToken;
 use codeatlas_storage::types::{FileFilter, FileSort};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tauri::{Manager, State};
 
 struct AppState {
@@ -52,12 +52,6 @@ fn default_commits() -> usize {
     200
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct IndexOutcome {
-    report: IndexReport,
-}
-
 #[tauri::command(rename_all = "camelCase")]
 fn list_repositories(state: State<'_, AppState>) -> CommandResult<Vec<RepositorySummary>> {
     service(&state)?.repositories().map_err(|error| error.to_string())
@@ -78,7 +72,7 @@ fn index_repository(
     state: State<'_, AppState>,
     root: String,
     options: Option<IndexRequest>,
-) -> CommandResult<IndexOutcome> {
+) -> CommandResult<IndexReport> {
     let request = options.unwrap_or(IndexRequest { include_git: true, max_commits: default_commits() });
     let index_options = IndexOptions {
         include_git: request.include_git,
@@ -88,7 +82,7 @@ fn index_repository(
     let report = service(&state)?
         .index(&root, &index_options, &CancellationToken::new(), |_| {})
         .map_err(|error| error.to_string())?;
-    Ok(IndexOutcome { report })
+    Ok(report)
 }
 
 #[tauri::command(rename_all = "camelCase")]

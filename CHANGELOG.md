@@ -24,6 +24,8 @@ semantic versioning.
   AI Assistant, Documentation and Settings screens.
 - `codeatlas` CLI with index, overview, architecture, search, file, impact, quality, git, ask, repos, rules and version.
 - NSIS bundling configuration and application icons.
+- `scripts/install.ps1`, which installs, uninstalls and registers the application for the current user without
+  NSIS, for machines and shells where the setup cannot write to `%LOCALAPPDATA%`.
 
 ### Fixed
 
@@ -37,10 +39,14 @@ semantic versioning.
   unresolvable Node-only `web-worker` reference from elkjs is aliased instead of left in the bundle.
 - A boot-time error in the frontend is rendered into the window with its stack trace instead of leaving a dark page.
 
-### Added
+- The contract check compares the type each `invoke<...>` expects with the return type the command declares, so a
+  shape mismatch between the shell and the interface fails before a build ships.
 
-- `scripts/install.ps1`, which installs, uninstalls and registers the application for the current user without
-  NSIS, for machines and shells where the setup cannot write to `%LOCALAPPDATA%`.
+### Fixed
+
+- The index report reaches the interface unwrapped: the Tauri shell returned it inside an envelope, so the report
+  panel of Settings read `counters` from an undefined value and the window was replaced by the boot error panel.
+  A screen that throws now shows the message inside the content area and keeps the navigation usable.
 
 ### Changed
 

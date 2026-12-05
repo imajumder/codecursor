@@ -16,7 +16,7 @@ import {
   Waypoints,
 } from "lucide-react";
 import { api, backendAvailable, errorMessage } from "./api";
-import { BackendNotice, Empty, ErrorBox } from "./components";
+import { BackendNotice, Empty, ErrorBox, ViewBoundary } from "./components";
 import { useApp, type ViewId } from "./store";
 import Overview from "./views/Overview";
 import Architecture from "./views/Architecture";
@@ -221,7 +221,9 @@ export default function App() {
               }
             />
           ) : (
-            <RepositoryView view={view} />
+            <ViewBoundary view={view}>
+              <RepositoryView view={view} />
+            </ViewBoundary>
           )}
         </div>
       </main>
