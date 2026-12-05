@@ -60,11 +60,14 @@ Copy-Item $PSCommandPath (Join-Path $InstallDir "uninstall.ps1") -Force
 $installedExe = Join-Path $InstallDir $appExe
 $installedIcon = Join-Path $InstallDir "icon.ico"
 
+$uninstallScript = Join-Path $InstallDir "uninstall.ps1"
+$uninstallArguments = "-NoProfile -ExecutionPolicy Bypass -File `"$uninstallScript`" -Uninstall"
+
 if (-not $NoShortcuts) {
     try {
         New-Item -ItemType Directory -Force $startMenuDir | Out-Null
         New-Shortcut (Join-Path $startMenuDir "$appName.lnk") $installedExe "" $installedIcon
-        New-Shortcut (Join-Path $startMenuDir "Uninstall $appName.lnk") "powershell.exe" (("-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $InstallDir `"uninstall.ps1`")`" -Uninstall")) $installedIcon
+        New-Shortcut (Join-Path $startMenuDir "Uninstall $appName.lnk") "powershell.exe" $uninstallArguments $installedIcon
     } catch {
         Write-Host "The Start Menu shortcut could not be created: $($_.Exception.Message)"
     }
@@ -76,8 +79,8 @@ Set-ItemProperty $uninstallKey "DisplayVersion" $appVersion
 Set-ItemProperty $uninstallKey "Publisher" $appName
 Set-ItemProperty $uninstallKey "DisplayIcon" $installedIcon
 Set-ItemProperty $uninstallKey "InstallLocation" $InstallDir
-Set-ItemProperty $uninstallKey "UninstallString" ("powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"" + (Join-Path $InstallDir "uninstall.ps1") + "`" -Uninstall")
-Set-ItemProperty $uninstallKey "QuietUninstallString" ("powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"" + (Join-Path $InstallDir "uninstall.ps1") + "`" -Uninstall")
+Set-ItemProperty $uninstallKey "UninstallString" ("powershell.exe " + $uninstallArguments)
+Set-ItemProperty $uninstallKey "QuietUninstallString" ("powershell.exe " + $uninstallArguments)
 New-ItemProperty -Path $uninstallKey -Name "NoModify" -Value 1 -PropertyType DWord -Force | Out-Null
 New-ItemProperty -Path $uninstallKey -Name "NoRepair" -Value 1 -PropertyType DWord -Force | Out-Null
 
