@@ -47,18 +47,44 @@ create a fixture repository, index it and assert on the produced counters, findi
 
 ## Run
 
-```powershell
-# desktop, with a Vite dev server on http://localhost:1420
-cd src-tauri
-cargo run
+Every path below starts at the repository root. `ui/` and `src-tauri/` are siblings, so a `cd` does not carry over
+from one block to the next.
 
-# or serve the built frontend
+```powershell
+# launcher scripts (run from the repository root)
+.\run.ps1            # builds if needed, then starts the desktop app
+.\run.ps1 -Rebuild   # force a release build first
+.\dev.ps1            # Vite dev server + debug desktop shell, hot reload
+```
+
+The same thing by hand. The release build embeds the frontend, so it needs no dev server:
+
+```powershell
+cd src-tauri
+cargo build --release --offline
+.\target\release\codeatlas-desktop.exe
+```
+
+A debug build (`cargo run`) uses `devUrl` from `tauri.conf.json` and therefore needs Vite running on port 1420, in a
+second terminal:
+
+```powershell
+# terminal 1
 cd ui
 npm run dev
+
+# terminal 2
+cd src-tauri
+cargo run --offline
 ```
+
+If the window stays blank the dev server is not reachable; either start it or use the release build. After changing
+frontend sources, run `npm run build` in `ui` before rebuilding `src-tauri`, because the assets are embedded at compile
+time (`cargo clean -p codeatlas-desktop --release` forces the re-embed).
 
 When the frontend runs in a plain browser tab the Tauri bridge is absent; the UI then shows a backend notice instead of
 fake data. Use the CLI to explore the same index without a UI.
+
 
 ## Package
 
@@ -67,9 +93,16 @@ cd ui; npm run build
 cd ../src-tauri; cargo build --offline --release
 ```
 
-The release build produces `src-tauri/target/release/codeatlas-desktop.exe`. The NSIS installer is configured in
-`src-tauri/tauri.conf.json` (`bundle.targets = ["nsis"]`); producing it requires the Tauri bundler (see
-PROJECT_STATUS.md for what has been verified in this environment).
+The release build produces `src-tauri/target/release/codeatlas-desktop.exe`. The installer is built by the hand written
+NSIS script (the Tauri bundler does not need to be installed):
+
+```powershell
+.\scripts\build-release.ps1     # contract check, typecheck, bundle, release build, makensis, SHA-256
+# or just the installer step, with the exe already built
+& "C:\Program Files (x86)\NSIS\makensis.exe" scripts\installer.nsi
+```
+
+`build-release.ps1` writes `dist/CodeAtlas-Setup-x64.exe` and `dist/SHA256SUMS.txt`.
 
 ## Layout
 

@@ -52,12 +52,14 @@ npm install
 npm run build
 cd ..
 
-# 2. build and run the desktop application
-cd src-tauri
-cargo build --release
-# or, for a development session with hot reload of the frontend
-cargo run
+# 2. build and start the desktop application (the frontend is embedded, no dev server)
+.\run.ps1 -Rebuild
 ```
+
+`run.ps1` builds when the executable is missing and then starts it. For a hot reload session use `.\dev.ps1`, which
+starts Vite on port 1420 in the background and runs the debug shell against it; a debug build on its own loads
+`http://localhost:1420` and shows a blank window if Vite is not running. The prebuilt installer is
+`dist\CodeAtlas-Setup-x64.exe`.
 
 The compiled application starts with an empty index. Add a repository folder in the header or in Settings, then
 index it. The index database lives in the application data directory (`%APPDATA%\dev.codeatlas.desktop\codeatlas.db`
