@@ -5,11 +5,20 @@ Last verified: this working tree, Windows x64, Rust 1.100.1 (MSVC), Node 24, car
 Every statement below was checked by running a command in this workspace. Where something could not be verified, it
 says so.
 
+## Published repository
+
+| Item | Value |
+| --- | --- |
+| Repository | <https://github.com/imajumder/repothink> (public), branch `main`, tag `v0.1.0` |
+| Push transport | HTTPS with the stored Git Credential Manager; there is no SSH key on this machine, so the old `git@github.com:` remote cannot authenticate |
+| Line endings | `.gitattributes` stores text with LF (Windows scripts and installer markup with CRLF); a CRLF checkout made `cargo fmt --check` disagree with the runner on the first CI run |
+| Release | <https://github.com/imajumder/repothink/releases/tag/v0.1.0> publishes the installer and its checksum, built by the `Release` workflow on `windows-latest` |
+
 ## Verified build and test results
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Workspace tests | `cargo test --workspace --offline` | **127 passed, 0 failed** |
+| Workspace tests | `cargo test --workspace --offline` | **128 passed, 0 failed** |
 | Desktop shell | `cargo build --offline` in `src-tauri` | success |
 | Desktop release | `cargo build --offline --release --features custom-protocol` in `src-tauri` | success, `codeatlas-desktop.exe` 11 982 336 bytes |
 | Frontend type check | `npm run typecheck` in `ui` | success |
@@ -19,6 +28,8 @@ says so.
 | CLI end to end | `cargo run -p codeatlas-cli -- index .` etc. | works on this repository: 114 files, 1434 symbols, 330 imports, 86 edges, 148 findings |
 | Formatting | `cargo fmt --all --check` | clean |
 | Lints | `cargo clippy --offline --workspace --all-targets` | clean, no warnings |
+| GitHub Actions CI | `git push origin main` (`33534c5`) | workflow `CI` passed: Rust format, clippy and tests; frontend `npm ci`, contract, type check and bundle; desktop shell build |
+| GitHub release | `git push origin v0.1.0` (`be8840f`) | workflow `Release` published `v0.1.0` with `CodeAtlas-Setup-x64.exe` (3.65 MB, SHA-256 `88dbdc3801aea324628cd3c6faff586254fcb5d645639f83851ba8b1064a07aa`) and `SHA256SUMS.txt` |
 
 ### Test counts per crate
 
@@ -32,7 +43,7 @@ says so.
 | `codeatlas-storage` | 3 | 7 (`storage.rs`) | 10 |
 | `codeatlas-gitintel` | 3 | 2 (`history.rs`) | 5 |
 | `codeatlas-quality` | - | 2 (`rules.rs`) | 2 |
-| `codeatlas-indexer` | - | 3 (`pipeline.rs`) | 3 |
+| `codeatlas-indexer` | - | 4 (`pipeline.rs`) | 4 |
 | `codeatlas-search` | - | 4 (`query.rs`) | 4 |
 | `codeatlas-ai` | 7 | 4 (`providers.rs`) | 11 |
 | `codeatlas-app` | - | 4 (`service.rs`) | 4 |
@@ -65,7 +76,7 @@ says so.
 | Running the setup from inside the project folder | A process started inside this project may only write inside it, so the setup cannot create `%LOCALAPPDATA%\Programs\CodeAtlas\codeatlas-desktop.exe` and reports that file | Copy the setup to Downloads or the desktop and run it there: the identical file then installs, starts from the installed folder with `%APPDATA%` database and WebView2 directories, and its uninstaller removes everything |
 | Playwright end-to-end tests | The npm registry is unreachable, so `@playwright/test` and browsers cannot be installed | `ui/scripts/check-contract.mjs` verifies the frontend/backend command contract; the remaining UI verification is the type check and bundle |
 | Vitest + Testing Library unit tests | Same reason (`vitest`, `jsdom` and `@testing-library/*` are not in the npm cache) | The Node contract check plus Rust integration tests that cover every data shape the UI renders |
-| GitHub Actions runs | The workflows are committed but cannot be executed from this machine | Workflows are written against the same commands that were run locally |
+| Reading Actions job logs from this machine | The unauthenticated GitHub API allows 60 requests per hour and reached that limit after the first push; fetching logs needs an authenticated request | Run results were read from the `CI` workflow badge and the published release assets (`releases.atom`, `/releases/expanded_assets/<tag>`) |
 | HTTPS model providers | No TLS implementation is linked | HTTPS base URLs fail with an explicit `TlsUnsupported` error; local HTTP runtimes work and are covered by a loopback server test |
 | Code signing | No certificate available | `dist/SHA256SUMS.txt` publishes the checksum for verification |
 

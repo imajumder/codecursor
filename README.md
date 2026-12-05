@@ -4,6 +4,9 @@
 
 **See the architecture behind the code.**
 
+[![CI](https://github.com/imajumder/repothink/actions/workflows/ci.yml/badge.svg)](https://github.com/imajumder/repothink/actions/workflows/ci.yml)
+[Latest release](https://github.com/imajumder/repothink/releases/latest)
+
 CodeAtlas is a local-first developer intelligence platform for Windows. Point it at a repository and it builds a
 Repository Intelligence Graph: every file, symbol, import and dependency edge, resolved with explicit provenance.
 The desktop application, the command line interface and the test suite all read the same index database, so the

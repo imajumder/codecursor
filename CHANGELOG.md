@@ -5,6 +5,10 @@ semantic versioning.
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.1.0] - 2026-12-05
+
 ### Added
 
 - Repository scanning with exclude rules, gitignore matching, binary detection, SHA-256 content hashes and line counts.
@@ -50,6 +54,8 @@ semantic versioning.
 
 ### Changed
 
+- `.gitattributes` keeps text in the repository at LF while Windows scripts stay CRLF, so a checkout on the
+  Windows runner and this working tree format identically.
 - The installer checks the install directory and any existing executable before copying, replaces NSIS' bare
   "Error opening file for writing" with a message that names the folder, the likely running instance and the way
   forward, and appends every attempt to `%TEMP%\codeatlas-install.log`.
