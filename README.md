@@ -56,6 +56,10 @@ cd ..
 .\run.ps1 -Rebuild
 ```
 
+To install the application for the current user without the setup (program files, Start Menu entry and an entry in
+Add or remove programs), run `scripts\install.ps1`; `scripts\install.ps1 -Uninstall` reverses it. Run the NSIS setup
+`dist\CodeAtlas-Setup-x64.exe` from outside this project folder, for example after copying it to the desktop.
+
 `run.ps1` builds when the executable is missing and then starts it. For a hot reload session use `.\dev.ps1`, which
 starts Vite on port 1420 in the background and runs the debug shell against it; a debug build on its own loads
 `http://localhost:1420` and shows a blank window if Vite is not running. The prebuilt installer is

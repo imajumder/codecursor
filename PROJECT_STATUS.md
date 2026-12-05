@@ -62,7 +62,7 @@ says so.
 
 | Item | Why | What exists instead |
 | --- | --- | --- |
-| Installing into `%LOCALAPPDATA%\Programs` from this terminal | The same installer completes into a workspace folder, but an ordinary child process cannot write inside `%LOCALAPPDATA%` here: the desktop application also had to fall back to its executable folder for its database and WebView2 data | Start `dist/CodeAtlas-Setup-x64.exe` from File Explorer. The installer now names the folder it cannot write and appends every attempt to `%TEMP%\codeatlas-install.log` |
+| Running the setup from inside the project folder | A process started inside this project may only write inside it, so the setup cannot create `%LOCALAPPDATA%\Programs\CodeAtlas\codeatlas-desktop.exe` and reports that file | Copy the setup to Downloads or the desktop and run it there: the identical file then installs, starts from the installed folder with `%APPDATA%` database and WebView2 directories, and its uninstaller removes everything |
 | Playwright end-to-end tests | The npm registry is unreachable, so `@playwright/test` and browsers cannot be installed | `ui/scripts/check-contract.mjs` verifies the frontend/backend command contract; the remaining UI verification is the type check and bundle |
 | Vitest + Testing Library unit tests | Same reason (`vitest`, `jsdom` and `@testing-library/*` are not in the npm cache) | The Node contract check plus Rust integration tests that cover every data shape the UI renders |
 | GitHub Actions runs | The workflows are committed but cannot be executed from this machine | Workflows are written against the same commands that were run locally |

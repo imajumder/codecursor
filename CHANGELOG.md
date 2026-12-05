@@ -37,6 +37,11 @@ semantic versioning.
   unresolvable Node-only `web-worker` reference from elkjs is aliased instead of left in the bundle.
 - A boot-time error in the frontend is rendered into the window with its stack trace instead of leaving a dark page.
 
+### Added
+
+- `scripts/install.ps1`, which installs, uninstalls and registers the application for the current user without
+  NSIS, for machines and shells where the setup cannot write to `%LOCALAPPDATA%`.
+
 ### Changed
 
 - The installer checks the install directory and any existing executable before copying, replaces NSIS' bare
