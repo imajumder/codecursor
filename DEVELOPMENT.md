@@ -143,3 +143,7 @@ scripts            icon generation
 | `spawn EPERM` while running `vite build` | The sandbox blocks the esbuild child process | Run the build outside the sandbox or with full access, and point `TEMP` inside the workspace |
 | Assistant answers "Provider unavailable" | No runtime listening on the configured base URL | Start Ollama or LM Studio, or leave the assistant disabled |
 | `TlsUnsupported` from the assistant | An `https://` base URL was configured | Use a local HTTP runtime or an HTTP proxy |
+| The app exits immediately with no window | The release build is a GUI binary, so startup errors are invisible without redirection | Run `.\run.ps1` (it prints the reason), or run the exe with `2> err.txt`; details also go to `%TEMP%\codeatlas-crash.log` |
+| `Failed to setup app: Access is denied (os error 5)` | WebView2 could not create its browser data directory | Start the app outside a sandboxed or restricted terminal; override the location with `CODEATLAS_WEBVIEW_DATA_DIR` |
+| `WebView2 error: WindowsError(HRESULT(0x8000FFFF))` | WebView2 needs child processes and named pipes, which a file sandbox blocks | Launch from Explorer, the Start Menu shortcut or a normal PowerShell window |
+| Blank window, process running | A debug build (`cargo run`) without Vite on port 1420 | Use the release build or `.\dev.ps1` |

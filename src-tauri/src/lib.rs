@@ -267,6 +267,65 @@ fn open_database(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     ))
 }
 
+/// Directories for the WebView2 browser data, in order of preference. Tauri
+/// would otherwise insist on the app local data directory, which may be
+/// read only on a locked down machine.
+fn webview_data_directories(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(explicit) = std::env::var("CODEATLAS_WEBVIEW_DATA_DIR") {
+        if !explicit.trim().is_empty() {
+            candidates.push(PathBuf::from(explicit));
+        }
+    }
+    if let Ok(directory) = app.path().app_local_data_dir() {
+        candidates.push(directory.join("webview2"));
+    }
+    if let Ok(directory) = app.path().local_data_dir() {
+        candidates.push(directory.join("CodeAtlas").join("webview2"));
+    }
+    candidates.push(std::env::temp_dir().join("CodeAtlas").join("webview2"));
+    candidates
+}
+
+/// Creates the main window, falling back to the next writable browser data
+/// directory when WebView2 cannot start in the preferred one.
+fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
+    let Some(window_config) = app.config().app.windows.first().cloned() else {
+        return Ok(());
+    };
+
+    let mut last_error: Option<tauri::Error> = None;
+    for candidate in webview_data_directories(app.handle()) {
+        if let Err(error) = std::fs::create_dir_all(&candidate) {
+            record_failure(&format!(
+                "webview data directory {}: {error}",
+                candidate.display()
+            ));
+            continue;
+        }
+        let builder =
+            tauri::webview::WebviewWindowBuilder::from_config(app.handle(), &window_config)?;
+        match builder.data_directory(candidate.clone()).build() {
+            Ok(_) => {
+                eprintln!("CodeAtlas webview data: {}", candidate.display());
+                return Ok(());
+            }
+            Err(error) => {
+                record_failure(&format!(
+                    "webview at {}: {error}",
+                    candidate.display()
+                ));
+                last_error = Some(error);
+            }
+        }
+    }
+
+    match last_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
 /// Records a startup failure where it can still be read on a GUI build.
 fn record_failure(message: &str) {
     let text = format!("CodeAtlas failed to start: {message}\n");
@@ -289,6 +348,11 @@ pub fn run() {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            if let Err(error) = create_main_window(app) {
+                record_failure(&format!("the main window could not be created: {error}"));
+                return Err(error.into());
+            }
+
             let state = match open_database(app.handle()) {
                 Ok(path) => {
                     eprintln!("CodeAtlas database: {}", path.display());

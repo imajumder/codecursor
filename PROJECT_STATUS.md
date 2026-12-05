@@ -11,11 +11,11 @@ says so.
 | --- | --- | --- |
 | Workspace tests | `cargo test --workspace --offline` | **127 passed, 0 failed** |
 | Desktop shell | `cargo build --offline` in `src-tauri` | success |
-| Desktop release | `cargo build --offline --release` in `src-tauri` | success, `codeatlas-desktop.exe` 10 479 104 bytes |
+| Desktop release | `cargo build --offline --release` in `src-tauri` | success, `codeatlas-desktop.exe` 10 460 160 bytes |
 | Frontend type check | `npm run typecheck` in `ui` | success |
 | Frontend bundle | `npm run build` in `ui` | success: entry 55 kB, react 152 kB, vendor 43 kB, charts 1.0 MB, graph 1.8 MB, monaco 2.8 MB plus its worker |
 | Command contract | `node scripts/check-contract.mjs` in `ui` | 17 commands, 17 invocations, no drift |
-| Installer | `makensis scripts/installer.nsi` (NSIS 3.13) | success, `dist/CodeAtlas-Setup-x64.exe` 2 276 655 bytes, SHA-256 `E0687FAD2ED651650E063649E2A0A5A3EB224A8FB8C991FC44B708472913384C` |
+| Installer | `makensis scripts/installer.nsi` (NSIS 3.13) | success, `dist/CodeAtlas-Setup-x64.exe` 2 283 043 bytes, SHA-256 `830C32C13A049F1921C0A26DCD1B1EE13C794C075877A38E0E7B792E86C4392D` |
 | CLI end to end | `cargo run -p codeatlas-cli -- index .` etc. | works on this repository: 114 files, 1434 symbols, 330 imports, 86 edges, 148 findings |
 | Formatting | `cargo fmt --all --check` | clean |
 | Lints | `cargo clippy --offline --workspace --all-targets` | clean, no warnings |
@@ -61,7 +61,7 @@ says so.
 
 | Item | Why | What exists instead |
 | --- | --- | --- |
-| Launching the desktop window | The sandbox has no interactive desktop session | `cargo build --release` succeeds and produces the executable; all commands are exercised through the CLI and the service tests |
+| Launching the desktop window | Started once with full access: the process stayed alive, WebView2 initialised and the resolved browser data directory and database path were logged | The window was not clicked through; the file sandbox blocks WebView2 (`Access is denied`, `HRESULT 0x8000FFFF`), so the UI is exercised through the tests and the contract check |
 | Installer execution | Installing writes to `%LOCALAPPDATA%\Programs` and `HKCU` registry keys plus Start Menu and desktop shortcuts, which is outside this workspace | The installer compiles and contains the release binary; a manual install/uninstall cycle is the first item on the release checklist |
 | Playwright end-to-end tests | The npm registry is unreachable, so `@playwright/test` and browsers cannot be installed | `ui/scripts/check-contract.mjs` verifies the frontend/backend command contract; the remaining UI verification is the type check and bundle |
 | Vitest + Testing Library unit tests | Same reason (`vitest`, `jsdom` and `@testing-library/*` are not in the npm cache) | The Node contract check plus Rust integration tests that cover every data shape the UI renders |
