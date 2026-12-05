@@ -12,7 +12,8 @@ says so.
 | Repository | <https://github.com/imajumder/repothink> (public), branch `main`; the remote still carries the old name, the project is CodeCursor |
 | Push transport | HTTPS with the stored Git Credential Manager; there is no SSH key on this machine |
 | Line endings | `.gitattributes` stores text with LF (Windows scripts and installer markup with CRLF); a CRLF checkout made `cargo fmt --check` disagree with the runner on the first CI run |
-| Releases | <https://github.com/imajumder/repothink/releases> publishes the installer and its checksum, built by the `Release` workflow on `windows-latest` |
+| Releases | <https://github.com/imajumder/repothink/releases/tag/v0.2.0> (current) and `v0.1.0`, each publishing the installer and its checksum, built by the `Release` workflow on `windows-latest` |
+| Version | `v0.2.0`, tag on `7407938` |
 
 ## Verified build and test results
 
@@ -31,6 +32,8 @@ says so.
 | Installed application | start the installed executable | log reads `frontend: dev=false embedded=true`, the window draws the indexed repository, and the ten views were clicked through by screenshot |
 | Upgrade from CodeAtlas 0.1.0 | place `%APPDATA%\dev.codeatlas.desktop\codeatlas.db`, start 0.2.0 | log reads `database: adopted C:\Users\…\dev.codeatlas.desktop/codeatlas.db`; the new `codecursor.db` is a byte-identical copy (991 232 bytes) and the graph renders the previously indexed repository without re-indexing |
 | UI against a real repository | index `clipforge` (183 files, 32 877 lines), screenshot every view in both themes | Overview, Architecture (all three layouts), Quality, Impact, Explorer, Search, Git, Assistant, Documentation and Settings render real values; health score 74 / grade C |
+| GitHub Actions CI | push `7407938` and the follow-up documentation commit `24d6c00` to `main` | the badge for `main` reports success; workflow `CI` ran: Rust format, clippy with `-D warnings` and the 133 tests; frontend `npm ci`, contract, type check and bundle; desktop shell clippy and release build |
+| GitHub release | push tag `v0.2.0` | workflow `Release` published `v0.2.0` with `CodeCursor-Setup-x64.exe` (3 509 886 bytes, SHA-256 `C4DAE08087C88FE4E3A959F1DAF69AACA4CC707BF110046BDC990F9E46A48813`, equal to the digest GitHub reports for the asset) and `SHA256SUMS.txt`. The locally built installer differs in hash (`AF56CE71…`) because the toolchain in this sandbox is not the runner image |
 
 ### Test counts per crate
 
