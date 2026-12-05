@@ -18,13 +18,21 @@ use serde::{Deserialize, Serialize};
 use tauri::{Manager, State};
 
 struct AppState {
-    database_path: PathBuf,
+    /// `None` when no writable location was found; `startup_error` explains why.
+    database_path: Option<PathBuf>,
+    startup_error: Option<String>,
 }
 
 type CommandResult<T> = Result<T, String>;
 
 fn service(state: &State<'_, AppState>) -> CommandResult<AppService> {
-    AppService::open(&state.database_path).map_err(|error| error.to_string())
+    match &state.database_path {
+        Some(path) => AppService::open(path).map_err(|error| error.to_string()),
+        None => Err(state
+            .startup_error
+            .clone()
+            .unwrap_or_else(|| "the index database is unavailable".to_string())),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -220,19 +228,84 @@ fn choose_directory(app: tauri::AppHandle) -> CommandResult<Option<String>> {
     Ok(picked.map(|path| path.to_string()))
 }
 
-fn database_path(app: &tauri::AppHandle) -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let directory = app.path().app_data_dir()?;
-    std::fs::create_dir_all(&directory)?;
-    Ok(directory.join("codeatlas.db"))
+fn candidate_database_paths(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(explicit) = std::env::var("CODEATLAS_DB") {
+        if !explicit.trim().is_empty() {
+            candidates.push(PathBuf::from(explicit));
+        }
+    }
+    if let Ok(directory) = app.path().app_data_dir() {
+        candidates.push(directory.join("codeatlas.db"));
+    }
+    if let Ok(directory) = app.path().local_data_dir() {
+        candidates.push(directory.join("CodeAtlas").join("codeatlas.db"));
+    }
+    candidates.push(std::env::temp_dir().join("CodeAtlas").join("codeatlas.db"));
+    candidates
+}
+
+/// Opens the first writable database location, in order of preference.
+/// The application still starts when none works: the commands report the reason.
+fn open_database(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let mut failures: Vec<String> = Vec::new();
+    for candidate in candidate_database_paths(app) {
+        if let Some(parent) = candidate.parent() {
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                failures.push(format!("{}: {error}", candidate.display()));
+                continue;
+            }
+        }
+        match AppService::open(&candidate) {
+            Ok(_) => return Ok(candidate),
+            Err(error) => failures.push(format!("{}: {error}", candidate.display())),
+        }
+    }
+    Err(format!(
+        "no writable database location ({})",
+        failures.join("; ")
+    ))
+}
+
+/// Records a startup failure where it can still be read on a GUI build.
+fn record_failure(message: &str) {
+    let text = format!("CodeAtlas failed to start: {message}\n");
+    eprintln!("{text}");
+    let path = std::env::temp_dir().join("codeatlas-crash.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        use std::io::Write;
+        let _ = file.write_all(text.as_bytes());
+    }
 }
 
 /// Launch the desktop application.
 pub fn run() {
-    tauri::Builder::default()
+    std::panic::set_hook(Box::new(|info| record_failure(&info.to_string())));
+
+    let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let path = database_path(app.handle())?;
-            app.manage(AppState { database_path: path });
+            let state = match open_database(app.handle()) {
+                Ok(path) => {
+                    eprintln!("CodeAtlas database: {}", path.display());
+                    AppState {
+                        database_path: Some(path),
+                        startup_error: None,
+                    }
+                }
+                Err(message) => {
+                    record_failure(&message);
+                    AppState {
+                        database_path: None,
+                        startup_error: Some(message),
+                    }
+                }
+            };
+            app.manage(state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -254,6 +327,10 @@ pub fn run() {
             save_ai_config,
             choose_directory
         ])
-        .run(tauri::generate_context!())
-        .expect("CodeAtlas failed to start");
+        .run(tauri::generate_context!());
+
+    if let Err(error) = result {
+        record_failure(&error.to_string());
+        std::process::exit(1);
+    }
 }
