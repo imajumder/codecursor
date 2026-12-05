@@ -1,3 +1,5 @@
+# Built frontend bundle (run npm run build before building the desktop shell)
+/ui/dist
 # Build output
 /target
 **/target
