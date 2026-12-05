@@ -115,7 +115,10 @@ keeps the documented behaviour:
 
 The React application is a single page with ten views. TanStack Query owns server state, Zustand owns the selected
 repository, view and file, the architecture view renders with Cytoscape plus the ELK layered layout, charts use
-ECharts and the source viewer uses Monaco. Every command the UI calls is declared in `ui/src/api.ts` with the exact
+ECharts and the source viewer uses Monaco, bundled from the local `monaco-editor` package with its worker so file
+viewing works offline (the default `@monaco-editor/react` behaviour would fetch it from a CDN). Vendor libraries are
+split into separate chunks (monaco, graph, charts, react), leaving the application entry at roughly 55 kB. Every
+command the UI calls is declared in `ui/src/api.ts` with the exact
 shape the Rust side serialises; when the Tauri bridge is missing (for example a plain browser tab) the UI shows a
 backend notice instead of substituting sample data.
 

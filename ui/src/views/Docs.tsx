@@ -40,7 +40,7 @@ const LIMITATIONS: string[] = [
   "Unresolved imports are stored as unresolved with provenance instead of being dropped or invented.",
   "CodeAtlas talks to model providers over plain HTTP only. Local runtimes on 127.0.0.1 work; hosted HTTPS endpoints are rejected with an explicit TLS-not-supported error.",
   "Storage uses the SQLite library shipped with Windows (winsqlite3), including FTS5.",
-  "Change detection on disk uses a periodic poll of file metadata rather than a native file system watcher.",
+  "There is no file system watcher: the index is refreshed by running an index again, so the views always reflect a completed run.",
   "Git history is read by running the git executable with a fixed argument list; repository state is never modified.",
 ];
 

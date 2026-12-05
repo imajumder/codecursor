@@ -11,11 +11,11 @@ says so.
 | --- | --- | --- |
 | Workspace tests | `cargo test --workspace --offline` | **127 passed, 0 failed** |
 | Desktop shell | `cargo build --offline` in `src-tauri` | success |
-| Desktop release | `cargo build --offline --release` in `src-tauri` | success, `codeatlas-desktop.exe` 10 437 632 bytes |
+| Desktop release | `cargo build --offline --release` in `src-tauri` | success, `codeatlas-desktop.exe` 10 437 120 bytes |
 | Frontend type check | `npm run typecheck` in `ui` | success |
-| Frontend bundle | `npm run build` in `ui` | success, `dist/assets/index-*.js` 3 075 760 bytes |
+| Frontend bundle | `npm run build` in `ui` | success: entry 55 kB, react 152 kB, vendor 43 kB, charts 1.0 MB, graph 1.8 MB, monaco 2.8 MB plus its worker |
 | Command contract | `node scripts/check-contract.mjs` in `ui` | 17 commands, 17 invocations, no drift |
-| Installer | `makensis scripts/installer.nsi` (NSIS 3.13) | success, `dist/CodeAtlas-Setup-x64.exe` 2 275 832 bytes |
+| Installer | `makensis scripts/installer.nsi` (NSIS 3.13) | success, `dist/CodeAtlas-Setup-x64.exe` 2 276 343 bytes, SHA-256 `4B74512A710092A3A623FD085A27838E3576348E7E09ADB2B5C15A05E0AB64E1` |
 | CLI end to end | `cargo run -p codeatlas-cli -- index .` etc. | works on this repository: 114 files, 1434 symbols, 330 imports, 86 edges, 148 findings |
 | Formatting | `cargo fmt --all --check` | clean |
 | Lints | `cargo clippy --offline --workspace --all-targets` | clean, no warnings |
@@ -82,10 +82,10 @@ says so.
 
 ## Known defects / open work
 
-1. The frontend bundle is a single 3 MB chunk (977 kB gzipped) because Monaco and ECharts are imported eagerly. Fix:
-   route level code splitting with `manualChunks` and lazy imports.
-2. No incremental indexing: a run re-indexes the whole repository. Fix: reuse unchanged files by hash.
-3. Git history is read for the default branch only; there is no branch or author filtering in the UI yet.
+1. No incremental indexing: a run re-indexes the whole repository. Fix: reuse unchanged files by hash.
+2. Git history is read for the default branch only; there is no branch or author filtering in the UI yet.
+3. The monaco chunk carries every basic language definition (2.8 MB). Fix: import only the languages the scanner
+   can classify.
 
 
 ## Reproducing the checks

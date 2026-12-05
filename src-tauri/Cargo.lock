@@ -467,7 +467,6 @@ dependencies = [
 name = "codeatlas-search"
 version = "0.1.0"
 dependencies = [
- "codeatlas-core",
  "codeatlas-storage",
  "serde",
  "thiserror 2.0.21",
@@ -477,7 +476,6 @@ dependencies = [
 name = "codeatlas-sqlite"
 version = "0.1.0"
 dependencies = [
- "codeatlas-core",
  "thiserror 2.0.21",
 ]
 
@@ -486,7 +484,6 @@ name = "codeatlas-storage"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "codeatlas-core",
  "codeatlas-sqlite",
  "serde",
  "serde_json",
