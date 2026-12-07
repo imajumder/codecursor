@@ -117,6 +117,12 @@ pub const RULES: &[RuleDefinition] = &[
         description: "Files with the most commits; they concentrate risk.",
         severity: Severity::Info,
     },
+    RuleDefinition {
+        id: "secret-exposure",
+        name: "Exposed secrets",
+        description: "Credential-like values found in source files; the value itself is never stored.",
+        severity: Severity::Warning,
+    },
 ];
 
 /// Thresholds used by the rules.
@@ -153,6 +159,8 @@ pub struct FileFact<'a> {
     pub imports: &'a [ParsedImport],
     pub exports: &'a [ParsedExport],
     pub is_test: bool,
+    /// Credential-like lines found by the scanner, without their values.
+    pub secret_hits: &'a [codecursor_scanner::SecretMatch],
 }
 
 /// Input for a quality evaluation.
@@ -242,6 +250,21 @@ pub fn analyze(input: &QualityInput<'_>) -> QualityReport {
                 format!("file analyzed with status {}", file.parse_status.as_str()),
                 "structured analysis may be incomplete for this file".to_string(),
             ));
+        }
+
+        // Exposed credentials: only the kind and line are ever recorded.
+        for hit in file.secret_hits {
+            let mut finding = Finding::new(
+                rule("secret-exposure"),
+                file.path,
+                hit.line,
+                format!("possible {} detected", hit.kind),
+                "the value was redacted; rotate it and remove it from the file".to_string(),
+            );
+            if hit.kind == "private key" {
+                finding.severity = "error".to_string();
+            }
+            findings.push(finding);
         }
 
         // Large files.

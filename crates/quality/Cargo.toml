@@ -10,4 +10,5 @@ codecursor-core = { workspace = true }
 codecursor-language = { workspace = true }
 codecursor-resolver = { workspace = true }
 codecursor-graph = { workspace = true }
+codecursor-scanner = { workspace = true }
 serde = { workspace = true }

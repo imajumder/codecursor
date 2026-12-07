@@ -25,6 +25,14 @@ pub use value::{FromValue, Value};
 /// Result type for storage operations.
 pub type Result<T, E = SqliteError> = std::result::Result<T, E>;
 
+/// Materialized result of a read-only query.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SqlResultSet {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Value>>,
+    pub truncated: bool,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SqliteError {
     #[error("sqlite: {0}")]

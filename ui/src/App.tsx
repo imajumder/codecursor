@@ -11,6 +11,7 @@ import {
   FolderPlus,
   GitBranch,
   LayoutDashboard,
+  History as HistoryIcon,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -19,84 +20,97 @@ import {
   Settings as SettingsIcon,
   ShieldCheck,
   Sun,
+  Users,
   Waypoints,
 } from "lucide-react";
 import { api, backendAvailable, errorMessage } from "./api";
 import { BackendNotice, Empty, ErrorBox, IconButton, ViewBoundary } from "./components";
 import { useApp, type ViewId } from "./store";
+import { useI18n } from "./i18n";
+import { useToast } from "./toast";
+import { version } from "../package.json";
 import Overview from "./views/Overview";
 import Architecture from "./views/Architecture";
 import Explorer from "./views/Explorer";
 import SearchView from "./views/SearchView";
 import Impact from "./views/Impact";
+import History from "./views/History";
 import GitView from "./views/GitView";
 import Quality from "./views/Quality";
+import Ownership from "./views/Ownership";
 import Assistant from "./views/Assistant";
 import Docs from "./views/Docs";
 import SettingsView from "./views/Settings";
 
 interface NavItem {
   id: ViewId;
-  label: string;
+  labelKey: string;
   icon: typeof LayoutDashboard;
 }
 
 interface NavGroup {
-  label: string;
+  labelKey: string;
   items: NavItem[];
 }
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    label: "Analyze",
+    labelKey: "nav.analyze",
     items: [
-      { id: "overview", label: "Overview", icon: LayoutDashboard },
-      { id: "architecture", label: "Architecture", icon: Boxes },
-      { id: "quality", label: "Quality", icon: ShieldCheck },
-      { id: "impact", label: "Impact", icon: Waypoints },
+      { id: "overview", labelKey: "nav.overview", icon: LayoutDashboard },
+      { id: "architecture", labelKey: "nav.architecture", icon: Boxes },
+      { id: "quality", labelKey: "nav.quality", icon: ShieldCheck },
+      { id: "impact", labelKey: "nav.impact", icon: Waypoints },
+      { id: "history", labelKey: "nav.history", icon: HistoryIcon },
+      { id: "ownership", labelKey: "nav.ownership", icon: Users },
     ],
   },
   {
-    label: "Inspect",
+    labelKey: "nav.inspect",
     items: [
-      { id: "explorer", label: "Explorer", icon: Braces },
-      { id: "search", label: "Search", icon: Search },
-      { id: "git", label: "Git history", icon: GitBranch },
+      { id: "explorer", labelKey: "nav.explorer", icon: Braces },
+      { id: "search", labelKey: "nav.search", icon: Search },
+      { id: "git", labelKey: "nav.git", icon: GitBranch },
     ],
   },
   {
-    label: "Knowledge",
+    labelKey: "nav.knowledge",
     items: [
-      { id: "assistant", label: "Assistant", icon: Bot },
-      { id: "docs", label: "Documentation", icon: BookOpen },
+      { id: "assistant", labelKey: "nav.assistant", icon: Bot },
+      { id: "docs", labelKey: "nav.docs", icon: BookOpen },
     ],
   },
-  { label: "System", items: [{ id: "settings", label: "Settings", icon: SettingsIcon }] },
+  { labelKey: "nav.system", items: [{ id: "settings", labelKey: "nav.settings", icon: SettingsIcon }] },
 ];
 
 const NAV: NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 
-const TITLES: Record<ViewId, { title: string; hint: string }> = {
-  overview: { title: "Overview", hint: "Every counter comes from the last index run" },
-  architecture: { title: "Architecture", hint: "Double-click a file to open it in the explorer" },
-  explorer: { title: "Explorer", hint: "Source, symbols and imports for one file" },
-  search: { title: "Search", hint: "Symbols, files and paths in one query" },
-  impact: { title: "Impact", hint: "What breaks when a file changes" },
-  git: { title: "Git history", hint: "Churn, hot files and co-changing pairs" },
-  quality: { title: "Quality", hint: "Rules evaluated against the indexed snapshot" },
-  assistant: { title: "Assistant", hint: "Answers grounded in indexed facts" },
-  docs: { title: "Documentation", hint: "How the index is built" },
-  settings: { title: "Settings", hint: "Repositories, indexing and AI provider" },
+const TITLES: Record<ViewId, { titleKey: string; hintKey: string }> = {
+  overview: { titleKey: "view.overview.title", hintKey: "view.overview.hint" },
+  architecture: { titleKey: "view.architecture.title", hintKey: "view.architecture.hint" },
+  explorer: { titleKey: "view.explorer.title", hintKey: "view.explorer.hint" },
+  search: { titleKey: "view.search.title", hintKey: "view.search.hint" },
+  impact: { titleKey: "view.impact.title", hintKey: "view.impact.hint" },
+  history: { titleKey: "view.history.title", hintKey: "view.history.hint" },
+  git: { titleKey: "view.git.title", hintKey: "view.git.hint" },
+  quality: { titleKey: "view.quality.title", hintKey: "view.quality.hint" },
+  ownership: { titleKey: "view.ownership.title", hintKey: "view.ownership.hint" },
+  assistant: { titleKey: "view.assistant.title", hintKey: "view.assistant.hint" },
+  docs: { titleKey: "view.docs.title", hintKey: "view.docs.hint" },
+  settings: { titleKey: "view.settings.title", hintKey: "view.settings.hint" },
 };
 
 export default function App() {
-  const { repositoryId, view, theme, sidebarCollapsed, setRepository, setView, toggleTheme, toggleSidebar } =
+  const { repositoryId, view, theme, sidebarCollapsed, autoRefresh, autoRefreshSeconds, setRepository, setView, toggleTheme, toggleSidebar, toggleAutoRefresh } =
     useApp();
   const queryClient = useQueryClient();
+  const toast = useToast();
+  const { t } = useI18n();
   const [path, setPath] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const autoBusy = useRef(false);
 
   const repositories = useQuery({
     queryKey: ["repositories"],
@@ -147,6 +161,46 @@ export default function App() {
     }
   }, [current, queryClient]);
 
+  // Auto-refresh polls the incremental index while it is enabled.
+  useEffect(() => {
+    if (!autoRefresh || !current || !backendAvailable) return;
+    const root = current.repository.root;
+    const timer = window.setInterval(() => {
+      if (autoBusy.current) return;
+      autoBusy.current = true;
+      void api
+        .indexRepository(root, { includeGit: true, maxCommits: 200 })
+        .then(() => queryClient.invalidateQueries())
+        .catch((cause: unknown) => {
+          toast.push({ title: "Auto-refresh failed", message: errorMessage(cause), tone: "warning" });
+        })
+        .finally(() => {
+          autoBusy.current = false;
+        });
+    }, Math.max(5, autoRefreshSeconds) * 1000);
+    return () => window.clearInterval(timer);
+  }, [autoRefresh, autoRefreshSeconds, current, queryClient, toast]);
+
+  // Alerts produced by the last index run become toasts, once each.
+  const alerts = useQuery({
+    queryKey: ["alerts", repositoryId],
+    queryFn: () => api.alerts(repositoryId!),
+    enabled: backendAvailable && repositoryId !== null,
+  });
+  useEffect(() => {
+    if (!alerts.data) return;
+    for (const alert of alerts.data.alerts) {
+      if (wasSeen(alert.key)) continue;
+      markSeen(alert.key);
+      toast.push({
+        title: alert.title,
+        message: alert.message,
+        tone:
+          alert.severity === "danger" ? "danger" : alert.severity === "warning" ? "warning" : "info",
+      });
+    }
+  }, [alerts.data, toast]);
+
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const meta = event.ctrlKey || event.metaKey;
@@ -178,12 +232,12 @@ export default function App() {
           </div>
           {sidebarCollapsed ? null : (
             <div className="min-w-0 flex-1 animate-fade-in">
-              <p className="truncate text-[13px] font-semibold tracking-tight">CodeCursor</p>
-              <p className="truncate font-mono text-[10px] text-muted">v0.2.0</p>
+              <p className="truncate text-[13px] font-semibold tracking-tight">{t("app.name")}</p>
+              <p className="truncate font-mono text-[10px] text-muted">v{version}</p>
             </div>
           )}
           {sidebarCollapsed ? null : (
-            <IconButton label="Collapse sidebar (Ctrl+B)" onClick={toggleSidebar}>
+            <IconButton label={t("sidebar.collapse")} onClick={toggleSidebar}>
               <PanelLeftClose className="h-4 w-4" />
             </IconButton>
           )}
@@ -194,8 +248,8 @@ export default function App() {
             <button
               type="button"
               onClick={toggleSidebar}
-              title="Expand sidebar (Ctrl+B)"
-              aria-label="Expand sidebar"
+              title={t("sidebar.expand")}
+              aria-label={t("sidebar.expand")}
               className="btn-ghost h-8 w-full"
             >
               <PanelLeftOpen className="h-4 w-4" />
@@ -205,12 +259,12 @@ export default function App() {
 
         <nav className="flex-1 overflow-y-auto px-2 pb-3">
           {NAV_GROUPS.map((group) => (
-            <div key={group.label} className="mb-3">
+            <div key={group.labelKey} className="mb-3">
               {sidebarCollapsed ? (
                 <div className="mx-2 my-2 border-t border-line" />
               ) : (
                 <p className="px-2 pb-1 pt-1 text-[10px] font-medium uppercase tracking-[0.1em] text-muted/80">
-                  {group.label}
+                  {t(group.labelKey)}
                 </p>
               )}
               {group.items.map((item) => {
@@ -221,7 +275,7 @@ export default function App() {
                     key={item.id}
                     type="button"
                     onClick={() => setView(item.id)}
-                    title={sidebarCollapsed ? item.label : undefined}
+                    title={sidebarCollapsed ? t(item.labelKey) : undefined}
                     aria-current={active ? "page" : undefined}
                     className={
                       "nav-item " +
@@ -233,7 +287,7 @@ export default function App() {
                       <span className="absolute left-0 top-1/2 h-4 w-[2px] -translate-y-1/2 rounded-r bg-primary" />
                     ) : null}
                     <Icon className={"h-4 w-4 shrink-0 " + (active ? "text-primary" : "")} />
-                    {sidebarCollapsed ? null : <span className="truncate">{item.label}</span>}
+                    {sidebarCollapsed ? null : <span className="truncate">{t(item.labelKey)}</span>}
                   </button>
                 );
               })}
@@ -242,10 +296,10 @@ export default function App() {
         </nav>
 
         <div className={"border-t border-line p-2 " + (sidebarCollapsed ? "flex flex-col items-center gap-1" : "flex items-center gap-1")}>
-          <IconButton label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"} onClick={toggleTheme}>
+          <IconButton label={theme === "dark" ? t("theme.toLight") : t("theme.toDark")} onClick={toggleTheme}>
             {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </IconButton>
-          <IconButton label="Command palette (Ctrl+K)" onClick={() => setPaletteOpen(true)}>
+          <IconButton label={t("palette.open")} onClick={() => setPaletteOpen(true)}>
             <Command className="h-4 w-4" />
           </IconButton>
           {sidebarCollapsed ? null : (
@@ -257,20 +311,18 @@ export default function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex flex-wrap items-center gap-3 border-b border-line bg-sidebar/60 px-5 py-2.5">
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-[15px] font-semibold leading-tight">{TITLES[view].title}</h1>
+            <h1 className="truncate text-[15px] font-semibold leading-tight">{t(TITLES[view].titleKey)}</h1>
             <p className="truncate text-[11.5px] text-muted">
-              {current
-                ? TITLES[view].hint
-                : "Add a repository to begin"}
+              {current ? t(TITLES[view].hintKey) : t("header.addRepository")}
             </p>
           </div>
           <div className="flex items-center gap-1.5">
             {repositories.data && repositories.data.length > 0 ? (
               <div className="flex items-center gap-1.5 rounded-md border border-line bg-card px-2 py-1">
-                <span className="font-mono text-[10px] uppercase tracking-wide text-muted">repo</span>
+                <span className="font-mono text-[10px] uppercase tracking-wide text-muted">{t("header.repo")}</span>
                 <select
                   className="max-w-[190px] bg-transparent text-[12.5px] text-ink outline-none"
-                  aria-label="Repository"
+                  aria-label={t("header.repo")}
                   value={repositoryId ?? ""}
                   onChange={(event) => setRepository(Number(event.target.value))}
                 >
@@ -284,12 +336,27 @@ export default function App() {
             ) : null}
             <button type="button" className="btn" onClick={() => void addRepository()} disabled={busy !== null}>
               <FolderPlus className="h-3.5 w-3.5" />
-              Add
+              {t("header.add")}
             </button>
+            {current ? (
+              <button
+                type="button"
+                className={"btn " + (autoRefresh ? "border-primary/50 text-primary" : "")}
+                onClick={toggleAutoRefresh}
+                title={
+                  autoRefresh
+                    ? t("header.autoOn", { seconds: autoRefreshSeconds })
+                    : t("header.autoOff")
+                }
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                {autoRefresh ? t("header.autoSeconds", { seconds: autoRefreshSeconds }) : t("header.auto")}
+              </button>
+            ) : null}
             {current ? (
               <button type="button" className="btn-primary" onClick={() => void reindex()} disabled={busy !== null}>
                 <RefreshCw className={"h-3.5 w-3.5 " + (busy === "index" ? "animate-spin" : "")} />
-                {busy === "index" ? "Indexing" : "Reindex"}
+                {busy === "index" ? t("header.indexing") : t("header.reindex")}
               </button>
             ) : null}
           </div>
@@ -311,8 +378,8 @@ export default function App() {
 
             {repositories.data && repositories.data.length === 0 ? (
               <Empty
-                title="No repository indexed yet"
-                message="Point CodeCursor at a folder on disk. Nothing leaves your machine: the index, the dependency graph and the quality rules all run locally."
+                title={t("empty.noRepository")}
+                message={t("empty.noRepositoryHint")}
                 action={
                   <div className="flex w-full max-w-lg items-center gap-2">
                     <input
@@ -330,7 +397,7 @@ export default function App() {
                       onClick={() => void addRepository()}
                       disabled={busy !== null}
                     >
-                      <FolderPlus className="h-3.5 w-3.5" /> Add
+                      <FolderPlus className="h-3.5 w-3.5" /> {t("header.add")}
                     </button>
                   </div>
                 }
@@ -350,7 +417,7 @@ export default function App() {
             <span
               className={"h-1.5 w-1.5 rounded-full " + (backendAvailable ? "bg-success" : "bg-danger")}
             />
-            {backendAvailable ? "engine connected" : "engine offline"}
+            {backendAvailable ? t("footer.connected") : t("footer.offline")}
           </span>
           {current ? (
             <>
@@ -358,16 +425,24 @@ export default function App() {
               <span className="max-w-[40%] truncate font-mono">{current.repository.root}</span>
               <span className="text-line">|</span>
               <span className="font-mono">
-                {current.counts.files} files · {current.counts.symbols} symbols · {current.counts.edges} edges
+                {t("footer.counts", {
+                  files: current.counts.files,
+                  symbols: current.counts.symbols,
+                  edges: current.counts.edges,
+                })}
               </span>
               <span className="text-line">|</span>
-              <span className="font-mono">indexed {current.repository.last_indexed_at ?? "never"}</span>
+              <span className="font-mono">
+                {t("footer.indexed", {
+                  when: current.repository.last_indexed_at ?? t("common.never"),
+                })}
+              </span>
             </>
           ) : null}
           <span className="ml-auto flex items-center gap-1.5">
             <span className="kbd">Ctrl</span>
             <span className="kbd">K</span>
-            <span>palette</span>
+            <span>{t("footer.palette")}</span>
           </span>
         </footer>
       </div>
@@ -381,6 +456,7 @@ export default function App() {
 function CommandPalette({ onClose }: { onClose: () => void }) {
   const view = useApp((state) => state.view);
   const setView = useApp((state) => state.setView);
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const [cursor, setCursor] = useState(0);
@@ -392,8 +468,11 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
   const matches = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return NAV;
-    return NAV.filter((item) => item.label.toLowerCase().includes(needle) || item.id.includes(needle));
-  }, [query]);
+    return NAV.filter(
+      (item) =>
+        t(item.labelKey).toLowerCase().includes(needle) || item.id.includes(needle),
+    );
+  }, [query, t]);
 
   const active = Math.min(cursor, Math.max(0, matches.length - 1));
 
@@ -417,7 +496,7 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
           <input
             ref={inputRef}
             className="w-full bg-transparent text-[13px] text-ink outline-none placeholder:text-muted"
-            placeholder="Jump to a screen"
+            placeholder={t("palette.placeholder")}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -438,7 +517,7 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
         </div>
         <ul className="max-h-72 overflow-y-auto p-1.5">
           {matches.length === 0 ? (
-            <li className="px-2 py-3 text-[11.5px] text-muted">No screen matches that query.</li>
+            <li className="px-2 py-3 text-[11.5px] text-muted">{t("palette.noMatch")}</li>
           ) : (
             matches.map((item, index) => {
               const Icon = item.icon;
@@ -454,8 +533,8 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
                     }
                   >
                     <Icon className="h-3.5 w-3.5" />
-                    <span className="flex-1 truncate">{item.label}</span>
-                    {item.id === view ? <span className="font-mono text-[10px] text-muted">current</span> : null}
+                    <span className="flex-1 truncate">{t(item.labelKey)}</span>
+                    {item.id === view ? <span className="font-mono text-[10px] text-muted">{t("palette.current")}</span> : null}
                     {index === active ? <CornerDownLeft className="h-3 w-3 text-muted" /> : null}
                   </button>
                 </li>
@@ -470,8 +549,9 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
 
 function RepositoryView({ view }: { view: ViewId }) {
   const repositoryId = useApp((state) => state.repositoryId);
+  const { t } = useI18n();
   if (repositoryId === null) {
-    return <Empty title="Select a repository" message="Pick a repository in the header to see its intelligence." />;
+    return <Empty title={t("empty.selectRepository")} message={t("empty.selectRepositoryHint")} />;
   }
   switch (view) {
     case "overview":
@@ -484,10 +564,14 @@ function RepositoryView({ view }: { view: ViewId }) {
       return <SearchView repositoryId={repositoryId} />;
     case "impact":
       return <Impact repositoryId={repositoryId} />;
+    case "history":
+      return <History repositoryId={repositoryId} />;
     case "git":
       return <GitView repositoryId={repositoryId} />;
     case "quality":
       return <Quality repositoryId={repositoryId} />;
+    case "ownership":
+      return <Ownership repositoryId={repositoryId} />;
     case "assistant":
       return <Assistant repositoryId={repositoryId} />;
     case "docs":
@@ -496,5 +580,30 @@ function RepositoryView({ view }: { view: ViewId }) {
       return <SettingsView />;
     default:
       return null;
+  }
+}
+
+const SEEN_ALERTS_KEY = "codecursor.seenAlerts";
+
+function readSeenAlerts(): string[] {
+  try {
+    const raw = window.localStorage.getItem(SEEN_ALERTS_KEY);
+    const list: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function wasSeen(key: string): boolean {
+  return readSeenAlerts().includes(key);
+}
+
+function markSeen(key: string) {
+  const list = [...readSeenAlerts().filter((entry) => entry !== key), key].slice(-200);
+  try {
+    window.localStorage.setItem(SEEN_ALERTS_KEY, JSON.stringify(list));
+  } catch {
+    // Storage can be disabled; the toast simply repeats next session.
   }
 }

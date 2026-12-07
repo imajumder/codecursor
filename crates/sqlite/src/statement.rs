@@ -16,6 +16,11 @@ impl Row {
         Self { values }
     }
 
+    /// Consume the row into its values.
+    pub fn into_values(self) -> Vec<Value> {
+        self.values
+    }
+
     pub fn len(&self) -> usize {
         self.values.len()
     }
@@ -70,6 +75,34 @@ pub struct Statement {
 }
 
 impl Statement {
+    /// Adopt a statement prepared elsewhere (the read-only query path).
+    ///
+    /// # Safety
+    /// `stmt` must be a valid prepared statement owned by `db`.
+    pub(crate) unsafe fn from_raw(db: *mut c_void, stmt: *mut c_void) -> Self {
+        Self { stmt, db }
+    }
+
+    /// Whether the statement only reads (SQLite's own classification).
+    pub fn is_readonly(&self) -> bool {
+        unsafe { ffi::sqlite3_stmt_readonly(self.stmt) != 0 }
+    }
+
+    /// Column names of the result, in order.
+    pub fn column_names(&self) -> Vec<String> {
+        let count = self.column_count();
+        let mut names = Vec::with_capacity(count);
+        for index in 0..count {
+            let raw = unsafe { ffi::sqlite3_column_name(self.stmt, index as c_int) };
+            if raw.is_null() {
+                names.push(format!("column{}", index));
+            } else {
+                let text = unsafe { std::ffi::CStr::from_ptr(raw) };
+                names.push(text.to_string_lossy().to_string());
+            }
+        }
+        names
+    }
     pub(crate) fn prepare(db: *mut c_void, sql: &str) -> Result<Self, SqliteError> {
         let c_sql = CString::new(sql)
             .map_err(|_| SqliteError::Misuse("SQL contained an interior NUL byte".into()))?;

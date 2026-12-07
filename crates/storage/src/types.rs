@@ -117,6 +117,7 @@ pub struct IndexRunCounters {
     pub edges_indexed: u32,
     pub unresolved_imports: u32,
     pub external_imports: u32,
+    pub reused_files: u32,
     pub duration_ms: u64,
 }
 
@@ -135,6 +136,8 @@ pub struct IndexRun {
     pub edges_indexed: u32,
     pub unresolved_imports: u32,
     pub external_imports: u32,
+    pub health_score: Option<u32>,
+    pub reused_files: u32,
     pub error: Option<String>,
     pub settings_json: String,
 }
@@ -329,4 +332,67 @@ impl FileFilter {
         self.limit = Some(limit);
         self
     }
+}
+
+/// One sampled moment in a repository's dependency history.
+///
+/// Frames keep compact path lists rather than a full index snapshot so a
+/// forty frame time-lapse costs a few megabytes instead of a re-index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryFrame {
+    pub ordinal: u32,
+    pub commit_sha: String,
+    pub committed_at: String,
+    pub summary: String,
+    pub node_count: u32,
+    pub edge_count: u32,
+    pub cycle_count: u32,
+    pub cycle_members: u32,
+    pub health: u32,
+    pub nodes: Vec<String>,
+    pub edges: Vec<(String, String)>,
+    pub truncated: bool,
+}
+
+/// One commit that could not be reconstructed into a frame.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistorySkip {
+    pub commit_sha: String,
+    pub reason: String,
+}
+
+/// Provenance of a stored history: when it was built and what was left out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryMeta {
+    pub built_at: String,
+    pub commits: u32,
+    pub skipped: Vec<HistorySkip>,
+}
+
+/// A named group of repositories.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceRecord {
+    pub id: i64,
+    pub name: String,
+    pub description: String,
+    pub created_at: String,
+    pub repository_ids: Vec<i64>,
+}
+
+/// One watched path with a metric threshold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WatchlistEntry {
+    pub id: i64,
+    pub path: String,
+    pub metric: String,
+    pub threshold: i64,
+    pub created_at: String,
+}
+
+/// Rows returned by a read-only query.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SqlRows {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<serde_json::Value>>,
+    pub truncated: bool,
 }

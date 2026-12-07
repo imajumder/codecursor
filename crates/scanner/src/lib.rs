@@ -6,7 +6,10 @@
 //! repository and never follows symbolic links unless explicitly configured.
 
 pub mod gitignore;
+pub mod secrets;
 pub mod walk;
+
+pub use secrets::{scan_secrets, SecretMatch};
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

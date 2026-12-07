@@ -7,13 +7,17 @@
 use std::path::PathBuf;
 
 use codecursor_app::{
-    AiConfig, AppService, ArchitectureView, AssistantAnswer, FileDetail, FileRecord, FileSource,
-    GitView, ImpactReport, Overview, QualityView, RepositoryRecord,
-    RepositorySummary, SearchOutcome,
+    AiConfig, AppService, ArchitectureView, AssistantAnswer, BulkRemovalSimulation, CommitDiff,
+    FileDetail, FileRecord, FileSource, GitView, HistoryView, ImpactReport, Overview,
+    OwnershipView, QualityView, RemovalSimulation, RenameSimulation, RepositoryRecord,
+    RepositorySummary, SearchOutcome, SqlQueryResult,
 };
+use codecursor_app::alerts::{AlertView, WatchlistInput};
+use codecursor_app::export::{ExportFormat, ExportKind};
+use codecursor_app::settings::RepositorySettings;
 use codecursor_indexer::{IndexOptions, IndexReport};
 use codecursor_scanner::CancellationToken;
-use codecursor_storage::types::{FileFilter, FileSort};
+use codecursor_storage::types::{FileFilter, FileSort, WorkspaceRecord};
 use serde::Deserialize;
 use tauri::{Manager, State};
 
@@ -37,11 +41,33 @@ fn service(state: &State<'_, AppState>) -> CommandResult<AppService> {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct GitFilterRequest {
+    branch: Option<String>,
+    author: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+}
+
+impl GitFilterRequest {
+    fn into_filter(self) -> codecursor_indexer::GitFilter {
+        codecursor_indexer::GitFilter {
+            branch: self.branch,
+            author: self.author,
+            since: self.since,
+            until: self.until,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct IndexRequest {
     #[serde(default = "default_true")]
     include_git: bool,
     #[serde(default = "default_commits")]
     max_commits: usize,
+    #[serde(default)]
+    git_filter: Option<GitFilterRequest>,
 }
 
 fn default_true() -> bool {
@@ -73,13 +99,29 @@ fn index_repository(
     root: String,
     options: Option<IndexRequest>,
 ) -> CommandResult<IndexReport> {
-    let request = options.unwrap_or(IndexRequest { include_git: true, max_commits: default_commits() });
+    let request = options.unwrap_or(IndexRequest {
+        include_git: true,
+        max_commits: default_commits(),
+        git_filter: None,
+    });
     let index_options = IndexOptions {
         include_git: request.include_git,
         git_max_commits: request.max_commits.clamp(1, 5000),
+        git_filter: request
+            .git_filter
+            .map(GitFilterRequest::into_filter)
+            .unwrap_or_default(),
         ..IndexOptions::default()
     };
-    let report = service(&state)?
+    let service = service(&state)?;
+    let record = service
+        .add_repository(&root)
+        .map_err(|error| error.to_string())?;
+    let mut index_options = index_options;
+    service
+        .apply_repository_settings(record.id, &mut index_options)
+        .map_err(|error| error.to_string())?;
+    let report = service
         .index(&root, &index_options, &CancellationToken::new(), |_| {})
         .map_err(|error| error.to_string())?;
     Ok(report)
@@ -173,6 +215,211 @@ fn repository_impact(
 ) -> CommandResult<ImpactReport> {
     service(&state)?
         .impact(repository_id, &path, depth)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn repository_removal(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    path: String,
+) -> CommandResult<RemovalSimulation> {
+    service(&state)?
+        .simulate_removal(repository_id, &path)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn repository_history(state: State<'_, AppState>, repository_id: i64) -> CommandResult<HistoryView> {
+    service(&state)?
+        .history(repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn build_repository_history(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    branch: Option<String>,
+) -> CommandResult<HistoryView> {
+    service(&state)?
+        .build_history_on(
+            repository_id,
+            branch.as_deref(),
+            &CancellationToken::new(),
+            |_| {},
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn repository_removal_many(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    paths: Vec<String>,
+) -> CommandResult<BulkRemovalSimulation> {
+    service(&state)?
+        .simulate_removal_many(repository_id, &paths)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn repository_rename_simulation(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    old_path: String,
+    new_path: String,
+) -> CommandResult<RenameSimulation> {
+    service(&state)?
+        .simulate_rename(repository_id, &old_path, &new_path)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn repository_commit_diff(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    base: String,
+    head: String,
+    include_graph: bool,
+) -> CommandResult<CommitDiff> {
+    service(&state)?
+        .commit_diff(repository_id, &base, &head, include_graph)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn repository_ownership(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    limit: usize,
+) -> CommandResult<OwnershipView> {
+    service(&state)?
+        .ownership(repository_id, limit.clamp(1, 5000))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn list_workspaces(state: State<'_, AppState>) -> CommandResult<Vec<WorkspaceRecord>> {
+    service(&state)?
+        .workspaces()
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn save_workspace(
+    state: State<'_, AppState>,
+    name: String,
+    description: String,
+) -> CommandResult<WorkspaceRecord> {
+    service(&state)?
+        .create_workspace(&name, &description)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn remove_workspace(state: State<'_, AppState>, workspace_id: i64) -> CommandResult<()> {
+    service(&state)?
+        .remove_workspace(workspace_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn assign_repository(
+    state: State<'_, AppState>,
+    workspace_id: i64,
+    repository_id: i64,
+) -> CommandResult<()> {
+    service(&state)?
+        .assign_repository(workspace_id, repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn unassign_repository(
+    state: State<'_, AppState>,
+    workspace_id: i64,
+    repository_id: i64,
+) -> CommandResult<()> {
+    service(&state)?
+        .unassign_repository(workspace_id, repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn repository_settings(
+    state: State<'_, AppState>,
+    repository_id: i64,
+) -> CommandResult<RepositorySettings> {
+    service(&state)?
+        .repository_settings(repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn save_repository_settings(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    settings: RepositorySettings,
+) -> CommandResult<()> {
+    service(&state)?
+        .save_repository_settings(repository_id, &settings)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn run_sql(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    query: String,
+) -> CommandResult<SqlQueryResult> {
+    let service = service(&state)?;
+    // The console is opened for one repository; make sure it exists.
+    service
+        .repository_summary(repository_id)
+        .map_err(|error| error.to_string())?;
+    service
+        .run_readonly_sql(&query, 500)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn export_report(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    what: String,
+    format: String,
+    path: Option<String>,
+) -> CommandResult<String> {
+    let kind = ExportKind::from_str(&what)
+        .ok_or_else(|| format!("unknown report {what}: use snapshot, findings or time-lapse"))?;
+    let format = ExportFormat::from_str(&format)
+        .ok_or_else(|| format!("unknown format {format}: use json, csv or markdown"))?;
+    let content = service(&state)?
+        .export_report(repository_id, kind, format)
+        .map_err(|error| error.to_string())?;
+    if let Some(path) = path {
+        std::fs::write(&path, &content)
+            .map_err(|error| format!("cannot write {path}: {error}"))?;
+    }
+    Ok(content)
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn repository_alerts(state: State<'_, AppState>, repository_id: i64) -> CommandResult<AlertView> {
+    service(&state)?
+        .alerts(repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn save_watchlist(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    entries: Vec<WatchlistInput>,
+) -> CommandResult<()> {
+    service(&state)?
+        .save_watchlist(repository_id, &entries)
         .map_err(|error| error.to_string())
 }
 
@@ -553,6 +800,24 @@ pub fn run() {
             repository_file_source,
             repository_search,
             repository_impact,
+            repository_removal,
+            repository_history,
+            build_repository_history,
+            repository_removal_many,
+            repository_rename_simulation,
+            repository_commit_diff,
+            repository_ownership,
+            list_workspaces,
+            save_workspace,
+            remove_workspace,
+            assign_repository,
+            unassign_repository,
+            repository_settings,
+            save_repository_settings,
+            run_sql,
+            export_report,
+            repository_alerts,
+            save_watchlist,
             repository_quality,
             repository_git,
             ask_repository,

@@ -19,7 +19,22 @@ struct Args {
     max_commits: usize,
     depth: usize,
     limit: usize,
+    watch: bool,
+    watch_interval_ms: u64,
     db: PathBuf,
+    branch: Option<String>,
+    author: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+    baseline: Option<PathBuf>,
+    write_baseline: Option<PathBuf>,
+    fail_on: Option<String>,
+    min_score: Option<u32>,
+    max_findings: Option<u32>,
+    what: Option<String>,
+    format: Option<String>,
+    out: Option<PathBuf>,
+    graph: bool,
 }
 
 impl Default for Args {
@@ -32,7 +47,22 @@ impl Default for Args {
             max_commits: 200,
             depth: 4,
             limit: 20,
+            watch: false,
+            watch_interval_ms: 1000,
             db: default_database_path(),
+            branch: None,
+            author: None,
+            since: None,
+            until: None,
+            baseline: None,
+            write_baseline: None,
+            fail_on: None,
+            min_score: None,
+            max_findings: None,
+            what: None,
+            format: None,
+            out: None,
+            graph: false,
         }
     }
 }
@@ -55,6 +85,14 @@ fn parse_args() -> Result<Args, String> {
         match value.as_str() {
             "--json" => args.json = true,
             "--no-git" => args.no_git = true,
+            "--watch" => args.watch = true,
+            "--watch-interval" => {
+                args.watch_interval_ms = iterator
+                    .next()
+                    .ok_or("--watch-interval needs a number")?
+                    .parse()
+                    .map_err(|_| "--watch-interval must be a number")?;
+            }
             "--db" => {
                 args.db = PathBuf::from(iterator.next().ok_or("--db needs a path")?);
             }
@@ -79,6 +117,59 @@ fn parse_args() -> Result<Args, String> {
                     .parse()
                     .map_err(|_| "--limit must be a number")?;
             }
+            "--branch" => {
+                args.branch = Some(iterator.next().ok_or("--branch needs a name")?);
+            }
+            "--author" => {
+                args.author = Some(iterator.next().ok_or("--author needs a pattern")?);
+            }
+            "--since" => {
+                args.since = Some(iterator.next().ok_or("--since needs a date")?);
+            }
+            "--until" => {
+                args.until = Some(iterator.next().ok_or("--until needs a date")?);
+            }
+            "--baseline" => {
+                args.baseline = Some(PathBuf::from(
+                    iterator.next().ok_or("--baseline needs a file")?,
+                ));
+            }
+            "--write-baseline" => {
+                args.write_baseline = Some(PathBuf::from(
+                    iterator.next().ok_or("--write-baseline needs a file")?,
+                ));
+            }
+            "--fail-on" => {
+                args.fail_on = Some(iterator.next().ok_or("--fail-on needs a mode")?);
+            }
+            "--min-score" => {
+                args.min_score = Some(
+                    iterator
+                        .next()
+                        .ok_or("--min-score needs a number")?
+                        .parse()
+                        .map_err(|_| "--min-score must be a number")?,
+                );
+            }
+            "--max-findings" => {
+                args.max_findings = Some(
+                    iterator
+                        .next()
+                        .ok_or("--max-findings needs a number")?
+                        .parse()
+                        .map_err(|_| "--max-findings must be a number")?,
+                );
+            }
+            "--what" => {
+                args.what = Some(iterator.next().ok_or("--what needs a report kind")?);
+            }
+            "--format" => {
+                args.format = Some(iterator.next().ok_or("--format needs a format")?);
+            }
+            "--out" => {
+                args.out = Some(PathBuf::from(iterator.next().ok_or("--out needs a file")?));
+            }
+            "--graph" => args.graph = true,
             "-h" | "--help" => {
                 print_help();
                 std::process::exit(0);
@@ -115,6 +206,16 @@ fn print_help() {
     println!("  search <repo> <query>     full text search (kind:, lang:, path: filters)");
     println!("  file <repo> <path>        symbols, imports and impact of one file");
     println!("  impact <repo> <path>      import impact analysis");
+    println!("  remove-sim <repo> <path>...  what deleting files would break");
+    println!("  rename-sim <repo> <old> <new>  imports a rename would require");
+    println!("  commit-diff <repo> <base> <head>  files and graph changes between commits");
+    println!("  ownership <repo>          per file contributors and bus factor");
+    println!("  check <repo>              quality gate against a baseline (exit 1 on drift)");
+    println!("  sql <repo> <query>        run one read-only SELECT");
+    println!("  export <repo>             export a report (--what, --format, --out)");
+    println!("  workspaces                list workspace groups");
+    println!("  history <repo>            stored dependency time-lapse");
+    println!("  history-build <repo>      rebuild the time-lapse from git");
     println!("  quality <repo>            quality findings and score");
     println!("  git <repo>                commits, hotspots and co-changes");
     println!("  ask <repo> <question>     grounded assistant answer");
@@ -125,14 +226,29 @@ fn print_help() {
     println!("  --db <path>               database file (default: %LOCALAPPDATA%/CodeCursor/codecursor.db)");
     println!("  --json                    print machine readable JSON");
     println!("  --no-git                  skip git history while indexing");
+    println!("  --watch                   keep watching for changes and re-index");
+    println!("  --watch-interval <ms>    polling interval in ms for --watch (default 1000)");
     println!("  --max-commits <n>         commit walk limit while indexing (default 200)");
+    println!("  --branch <name>           read git history from this branch or revision");
+    println!("  --author <pattern>        only commits by this author (name or email)");
+    println!("  --since <date>            only commits after this date");
+    println!("  --until <date>            only commits before this date");
     println!("  --depth <n>               impact analysis depth (default 4)");
     println!("  --limit <n>               result limit (default 20)");
+    println!("  --graph                   include import and edge deltas in commit-diff");
+    println!("  --baseline <file>         check against this baseline JSON");
+    println!("  --write-baseline <file>   store the current index as the baseline");
+    println!("  --fail-on <mode>          check failure mode: drift, new, score, any");
+    println!("  --min-score <n>           fail when the health score is below n");
+    println!("  --max-findings <n>        fail when there are more than n findings");
+    println!("  --what <kind>             export kind: snapshot, findings, time-lapse");
+    println!("  --format <format>         export format: json, csv, markdown");
+    println!("  --out <file>              write the export to a file instead of stdout");
 }
 
 fn main() -> ExitCode {
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(error) => {
             eprintln!("error: {}", error);
             ExitCode::from(2)
@@ -140,13 +256,13 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), String> {
+fn run() -> Result<ExitCode, String> {
     let args = parse_args()?;
     let service = AppService::open(&args.db).map_err(|error| error.to_string())?;
     match args.command.as_str() {
         "version" | "--version" => {
             println!("codecursor {}", env!("CARGO_PKG_VERSION"));
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         "rules" => {
             for rule in RULES {
@@ -157,7 +273,7 @@ fn run() -> Result<(), String> {
                     rule.name
                 );
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         "repos" => {
             let repositories = service.repositories().map_err(|error| error.to_string())?;
@@ -166,7 +282,7 @@ fn run() -> Result<(), String> {
             }
             if repositories.is_empty() {
                 println!("no repositories registered; run: codecursor index <path>");
-                return Ok(());
+                return Ok(ExitCode::SUCCESS);
             }
             for summary in repositories {
                 println!(
@@ -185,15 +301,29 @@ fn run() -> Result<(), String> {
                         .unwrap_or("never")
                 );
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         "index" => {
             let target = args.positional.first().ok_or("index needs a folder path")?;
-            let options = IndexOptions {
+            let mut options = IndexOptions {
                 include_git: !args.no_git,
                 git_max_commits: args.max_commits,
+                git_filter: codecursor_indexer::GitFilter {
+                    branch: args.branch.clone(),
+                    author: args.author.clone(),
+                    since: args.since.clone(),
+                    until: args.until.clone(),
+                },
+                watch: args.watch,
+                watch_interval_ms: args.watch_interval_ms,
                 ..IndexOptions::default()
             };
+            let record = service
+                .resolve_repository(target)
+                .map_err(|error| error.to_string())?;
+            service
+                .apply_repository_settings(record.id, &mut options)
+                .map_err(|error| error.to_string())?;
             let mut last_stage = String::new();
             let report = service
                 .index(
@@ -243,7 +373,7 @@ fn run() -> Result<(), String> {
             for diagnostic in report.diagnostics.iter().take(5) {
                 println!("  note: {}", diagnostic);
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         "overview" => {
             let id = repository_id(&service, &args)?;
@@ -285,7 +415,7 @@ fn run() -> Result<(), String> {
                     language.language, language.files, language.lines
                 );
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         "architecture" => {
             let id = repository_id(&service, &args)?;
@@ -317,7 +447,7 @@ fn run() -> Result<(), String> {
             for cycle in &view.cycles {
                 println!("  cycle: {}", cycle.files.join(" -> "));
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         "search" => {
             let id = repository_id(&service, &args)?;
@@ -333,12 +463,12 @@ fn run() -> Result<(), String> {
             }
             if outcome.hits.is_empty() {
                 println!("no matches for {}", query);
-                return Ok(());
+                return Ok(ExitCode::SUCCESS);
             }
             for hit in &outcome.hits {
                 println!("  {:<7} {:<45} {}", hit.kind, hit.path, hit.name);
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         "file" => {
             let id = repository_id(&service, &args)?;
@@ -377,7 +507,7 @@ fn run() -> Result<(), String> {
             println!("  dependents: {}", detail.dependents.len());
             println!("  dependencies: {}", detail.dependencies.len());
             println!("  total affected: {}", detail.impact.total_affected);
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         "impact" => {
             let id = repository_id(&service, &args)?;
@@ -395,7 +525,85 @@ fn run() -> Result<(), String> {
             for (depth, files) in &report.by_depth {
                 println!("  depth {}: {}", depth, files.join(", "));
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
+        }
+        "history" => {
+            let id = repository_id(&service, &args)?;
+            let view = service.history(id).map_err(|error| error.to_string())?;
+            if args.json {
+                return print_json(&view);
+            }
+            if view.frames.is_empty() {
+                println!(
+                    "no time-lapse stored: {}",
+                    view.availability
+                        .reason
+                        .as_deref()
+                        .unwrap_or("run: codecursor history-build <repo>")
+                );
+                return Ok(ExitCode::SUCCESS);
+            }
+            println!(
+                "{} frames from {} commits | files now={} edges now={} skipped={}",
+                view.frames.len(),
+                view.availability.commits,
+                view.frames
+                    .last()
+                    .map(|frame| frame.node_count)
+                    .unwrap_or(0),
+                view.frames
+                    .last()
+                    .map(|frame| frame.edge_count)
+                    .unwrap_or(0),
+                view.skipped.len()
+            );
+            for frame in view.frames.iter().take(args.limit) {
+                println!(
+                    "  #{:<2} {} {} files={} edges={} cycles={} health={}",
+                    frame.ordinal,
+                    &frame.commit_sha[..frame.commit_sha.len().min(7)],
+                    frame.summary,
+                    frame.node_count,
+                    frame.edge_count,
+                    frame.cycle_count,
+                    frame.health
+                );
+            }
+            for skip in &view.skipped {
+                println!(
+                    "  skipped {}: {}",
+                    &skip.commit_sha[..skip.commit_sha.len().min(7)],
+                    skip.reason
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "history-build" => {
+            let id = repository_id(&service, &args)?;
+            let mut last_stage = String::new();
+            let view = service
+                .build_history_on(
+                    id,
+                    args.branch.as_deref(),
+                    &CancellationToken::new(),
+                    |tick| {
+                        if tick.stage != last_stage {
+                            eprintln!("[{}] {}", tick.stage, tick.message);
+                            last_stage = tick.stage.clone();
+                        }
+                    },
+                )
+                .map_err(|error| error.to_string())?;
+            if args.json {
+                return print_json(&view);
+            }
+            println!(
+                "built {} frames from {} commits ({} skipped)",
+                view.frames.len(),
+                view.availability.commits,
+                view.skipped.len()
+            );
+            Ok(ExitCode::SUCCESS)
         }
         "quality" => {
             let id = repository_id(&service, &args)?;
@@ -419,7 +627,7 @@ fn run() -> Result<(), String> {
                     finding.severity, finding.rule_id, finding.path, finding.line, finding.message
                 );
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         "git" => {
             let id = repository_id(&service, &args)?;
@@ -444,7 +652,7 @@ fn run() -> Result<(), String> {
                     file.path, file.commits, file.churn
                 );
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         "ask" => {
             let id = repository_id(&service, &args)?;
@@ -470,7 +678,335 @@ fn run() -> Result<(), String> {
                     answer.latency_ms
                 );
             }
-            Ok(())
+            Ok(ExitCode::SUCCESS)
+        }
+        "remove-sim" => {
+            let id = repository_id(&service, &args)?;
+            let paths: Vec<String> = args.positional[1..].to_vec();
+            if paths.is_empty() {
+                return Err("remove-sim needs at least one file path".to_string());
+            }
+            if paths.len() == 1 {
+                let report = service
+                    .simulate_removal(id, &paths[0])
+                    .map_err(|error| error.to_string())?;
+                if args.json {
+                    return print_json(&report);
+                }
+                println!(
+                    "deleting {} would break {} edges and orphan {} files",
+                    report.path,
+                    report.broken_edges,
+                    report.orphaned.len()
+                );
+                println!(
+                    "  direct dependents={} transitive={} cycles affected={}",
+                    report.direct_dependents.len(),
+                    report.transitive_dependents.len(),
+                    report.cycles_affected
+                );
+                println!(
+                    "  remaining nodes={} edges={}",
+                    report.remaining_nodes, report.remaining_edges
+                );
+                for file in &report.orphaned {
+                    println!("  orphaned: {}", file);
+                }
+            } else {
+                let report = service
+                    .simulate_removal_many(id, &paths)
+                    .map_err(|error| error.to_string())?;
+                if args.json {
+                    return print_json(&report);
+                }
+                println!(
+                    "deleting {} files would break {} edges and orphan {} files",
+                    report.removed.len(),
+                    report.broken_edges.len(),
+                    report.orphaned.len()
+                );
+                println!(
+                    "  transitive dependents={} cycles affected={}",
+                    report.transitive_dependents.len(),
+                    report.cycles_affected
+                );
+                println!(
+                    "  remaining nodes={} edges={}",
+                    report.remaining_nodes, report.remaining_edges
+                );
+                for edge in &report.broken_edges {
+                    println!(
+                        "  broken: {} -> {} (line {})",
+                        edge.from, edge.to, edge.line
+                    );
+                }
+                for file in &report.orphaned {
+                    println!("  orphaned: {}", file);
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "rename-sim" => {
+            let id = repository_id(&service, &args)?;
+            let old = args
+                .positional
+                .get(1)
+                .ok_or("rename-sim needs the current path")?;
+            let new = args
+                .positional
+                .get(2)
+                .ok_or("rename-sim needs the new path")?;
+            let report = service
+                .simulate_rename(id, old, new)
+                .map_err(|error| error.to_string())?;
+            if args.json {
+                return print_json(&report);
+            }
+            println!(
+                "renaming {} to {} would affect {} import(s), {} dependent(s), {} cycle(s)",
+                report.old_path,
+                report.new_path,
+                report.broken_if_unchanged,
+                report.dependents.len(),
+                report.cycles_affected
+            );
+            for reference in &report.references {
+                match &reference.proposed_specifier {
+                    Some(proposed) => println!(
+                        "  {}:{} {} -> {}",
+                        reference.importer, reference.line, reference.specifier, proposed
+                    ),
+                    None => println!(
+                        "  {}:{} {} ({})",
+                        reference.importer,
+                        reference.line,
+                        reference.specifier,
+                        reference.reason.as_deref().unwrap_or("manual update")
+                    ),
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "commit-diff" => {
+            let id = repository_id(&service, &args)?;
+            let base = args
+                .positional
+                .get(1)
+                .ok_or("commit-diff needs a base revision")?;
+            let head = args
+                .positional
+                .get(2)
+                .ok_or("commit-diff needs a head revision")?;
+            let diff = service
+                .commit_diff(id, base, head, args.graph)
+                .map_err(|error| error.to_string())?;
+            if args.json {
+                return print_json(&diff);
+            }
+            println!(
+                "{}..{}: {} file(s) changed",
+                &diff.base[..diff.base.len().min(8)],
+                &diff.head[..diff.head.len().min(8)],
+                diff.files.len()
+            );
+            for file in &diff.files {
+                println!("  {:<10} {}", file.change_type, file.path);
+            }
+            if let Some(graph) = &diff.graph {
+                println!(
+                    "  imports +{} -{} | edges +{} -{} | files {} -> {}, edges {} -> {}",
+                    graph.imports_added.len(),
+                    graph.imports_removed.len(),
+                    graph.edges_added.len(),
+                    graph.edges_removed.len(),
+                    graph.nodes_base,
+                    graph.nodes_head,
+                    graph.edges_base,
+                    graph.edges_head
+                );
+                for import in &graph.imports_added {
+                    println!(
+                        "  + import {} {}:{}",
+                        import.path, import.specifier, import.line
+                    );
+                }
+                for import in &graph.imports_removed {
+                    println!(
+                        "  - import {} {}:{}",
+                        import.path, import.specifier, import.line
+                    );
+                }
+                for edge in &graph.edges_added {
+                    println!("  + edge {} -> {}", edge.source, edge.target);
+                }
+                for edge in &graph.edges_removed {
+                    println!("  - edge {} -> {}", edge.source, edge.target);
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "ownership" => {
+            let id = repository_id(&service, &args)?;
+            let view = service
+                .ownership(id, args.limit)
+                .map_err(|error| error.to_string())?;
+            if args.json {
+                return print_json(&view);
+            }
+            println!(
+                "{}: bus factor {} across {} contributor(s), {} risky file(s)",
+                view.repository.name,
+                view.bus_factor,
+                view.contributors,
+                view.risky_files.len()
+            );
+            for file in &view.files {
+                println!(
+                    "  {:<50} commits={} owners={} bus={} top={} {:.0}% dependents={}{}",
+                    file.path,
+                    file.commits,
+                    file.authors.len(),
+                    file.bus_factor,
+                    file.top_author.as_deref().unwrap_or("-"),
+                    file.top_share * 100.0,
+                    file.dependents,
+                    if file.risk { " RISK" } else { "" }
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "check" => {
+            let id = repository_id(&service, &args)?;
+            if let Some(path) = &args.write_baseline {
+                let baseline = service
+                    .create_check_baseline(id)
+                    .map_err(|error| error.to_string())?;
+                codecursor_app::check::write_baseline(path, &baseline)
+                    .map_err(|error| error.to_string())?;
+                println!("baseline written to {} and stored", path.display());
+            }
+            let baseline = match &args.baseline {
+                Some(path) => Some(
+                    codecursor_app::check::read_baseline(path)
+                        .map_err(|error| error.to_string())?,
+                ),
+                None => service
+                    .stored_check_baseline(id)
+                    .map_err(|error| error.to_string())?,
+            };
+            let policy = codecursor_app::check::CheckPolicy {
+                fail_on: args.fail_on.clone().unwrap_or_else(|| "drift".to_string()),
+                min_score: args.min_score,
+                max_findings: args.max_findings,
+            };
+            if codecursor_app::check::FailOn::from_str(&policy.fail_on).is_none() {
+                return Err(format!(
+                    "unknown --fail-on {} (use drift, new, score or any)",
+                    policy.fail_on
+                ));
+            }
+            let report = service
+                .check(id, baseline.as_ref(), &policy)
+                .map_err(|error| error.to_string())?;
+            if args.json {
+                let _ = print_json(&report)?;
+            } else {
+                println!(
+                    "score {} (grade {}) | {} weighted | baseline {}",
+                    report.health.score,
+                    report.health.grade,
+                    report.health.weighted,
+                    report
+                        .baseline
+                        .as_ref()
+                        .map(|baseline| baseline.score.to_string())
+                        .unwrap_or_else(|| "none".to_string())
+                );
+                if report.baseline.is_some() {
+                    println!(
+                        "  new={} resolved={} score delta={}",
+                        report.new_findings.len(),
+                        report.resolved_findings,
+                        report.score_delta
+                    );
+                }
+                for reason in &report.reasons {
+                    println!("  FAIL: {}", reason);
+                }
+                if report.passed {
+                    println!("  check passed");
+                }
+            }
+            Ok(if report.passed {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            })
+        }
+        "sql" => {
+            let _id = repository_id(&service, &args)?;
+            let query = args.positional[1..].join(" ");
+            if query.trim().is_empty() {
+                return Err("sql needs a query".to_string());
+            }
+            let result = service
+                .run_readonly_sql(&query, args.limit)
+                .map_err(|error| error.to_string())?;
+            if args.json {
+                return print_json(&result);
+            }
+            println!("{}", result.columns.join(" | "));
+            for row in &result.rows {
+                let cells: Vec<String> = row.iter().map(display_json).collect();
+                println!("{}", cells.join(" | "));
+            }
+            if result.truncated {
+                println!("(truncated at {} rows)", args.limit);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "export" => {
+            let id = repository_id(&service, &args)?;
+            let kind = codecursor_app::export::ExportKind::from_str(
+                args.what.as_deref().unwrap_or("snapshot"),
+            )
+            .ok_or_else(|| "--what must be snapshot, findings or time-lapse".to_string())?;
+            let format = codecursor_app::export::ExportFormat::from_str(
+                args.format.as_deref().unwrap_or("json"),
+            )
+            .ok_or_else(|| "--format must be json, csv or markdown".to_string())?;
+            let content = service
+                .export_report(id, kind, format)
+                .map_err(|error| error.to_string())?;
+            match &args.out {
+                Some(path) => {
+                    std::fs::write(path, &content)
+                        .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+                    println!("wrote {}", path.display());
+                }
+                None => print!("{}", content),
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "workspaces" => {
+            let list = service.workspaces().map_err(|error| error.to_string())?;
+            if args.json {
+                return print_json(&list);
+            }
+            if list.is_empty() {
+                println!("no workspaces; create one in the desktop settings");
+                return Ok(ExitCode::SUCCESS);
+            }
+            for workspace in list {
+                println!(
+                    "[{}] {} ({} repositories) {}",
+                    workspace.id,
+                    workspace.name,
+                    workspace.repository_ids.len(),
+                    workspace.description
+                );
+            }
+            Ok(ExitCode::SUCCESS)
         }
         other => Err(format!("unknown command: {} (try --help)", other)),
     }
@@ -487,8 +1023,15 @@ fn repository_id(service: &AppService, args: &Args) -> Result<i64, String> {
         .id)
 }
 
-fn print_json<T: serde::Serialize>(value: &T) -> Result<(), String> {
+fn print_json<T: serde::Serialize>(value: &T) -> Result<ExitCode, String> {
     let encoded = serde_json::to_string_pretty(value).map_err(|error| error.to_string())?;
     println!("{}", encoded);
-    Ok(())
+    Ok(ExitCode::SUCCESS)
+}
+
+fn display_json(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
 }

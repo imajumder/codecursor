@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Scanning configuration. Defaults deliberately exclude generated output.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScanSettings {
     /// Directory names skipped at any depth.

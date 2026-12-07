@@ -90,3 +90,47 @@ fn reports_sql_errors_instead_of_panicking() {
         "unexpected error: {err}"
     );
 }
+
+#[test]
+fn readonly_queries_are_single_and_cannot_write() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("CREATE TABLE t(v INTEGER); INSERT INTO t(v) VALUES (1),(2),(3);")
+        .unwrap();
+
+    let result = conn
+        .query_readonly("SELECT v FROM t ORDER BY v", 10)
+        .expect("select");
+    assert_eq!(result.columns, vec!["v".to_string()]);
+    assert_eq!(result.rows.len(), 3);
+    assert!(!result.truncated);
+
+    let limited = conn
+        .query_readonly("SELECT v FROM t ORDER BY v", 2)
+        .expect("limited");
+    assert_eq!(limited.rows.len(), 2);
+    assert!(limited.truncated);
+
+    assert!(conn
+        .query_readonly("WITH x AS (SELECT 1 AS n) SELECT n FROM x", 10)
+        .is_ok());
+
+    for sql in [
+        "INSERT INTO t(v) VALUES (9)",
+        "UPDATE t SET v = 0",
+        "DELETE FROM t",
+        "DROP TABLE t",
+        "PRAGMA user_version = 1",
+        "ATTACH DATABASE ':memory:' AS other",
+    ] {
+        assert!(
+            conn.query_readonly(sql, 10).is_err(),
+            "{sql} must be rejected"
+        );
+    }
+    assert!(conn.query_readonly("SELECT 1; DROP TABLE t", 10).is_err());
+
+    let count = conn
+        .query_scalar_i64("SELECT count(*) FROM t", &[])
+        .unwrap();
+    assert_eq!(count, 3, "nothing was written");
+}

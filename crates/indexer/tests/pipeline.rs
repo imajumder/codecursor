@@ -201,6 +201,40 @@ fn reindexing_replaces_the_snapshot() {
 }
 
 #[test]
+fn reuses_unchanged_analyses_and_reparses_changed_files() {
+    let temp = fixture();
+    let database = Database::open_in_memory().expect("database");
+    let cancel = CancellationToken::new();
+
+    let first =
+        index_repository(temp.path(), &database, &options(), &cancel, |_| {}).expect("first");
+    assert_eq!(first.counters.reused_files, 0, "nothing to reuse yet");
+
+    let second =
+        index_repository(temp.path(), &database, &options(), &cancel, |_| {}).expect("second");
+    // Three TypeScript files are analyzed; the Markdown file is not parsed.
+    assert_eq!(second.counters.reused_files, 3);
+
+    write(
+        temp.path(),
+        "src/b.ts",
+        "export function add(a: number, b: number) {\n  return a + b + 1;\n}\n",
+    );
+    let third =
+        index_repository(temp.path(), &database, &options(), &cancel, |_| {}).expect("third");
+    assert_eq!(third.counters.reused_files, 2, "only b.ts changed");
+
+    std::fs::remove_file(temp.path().join("src/orphan.ts")).expect("removed");
+    let fourth =
+        index_repository(temp.path(), &database, &options(), &cancel, |_| {}).expect("fourth");
+    let cached = database.parse_cache(fourth.repository_id).expect("cache");
+    assert!(
+        !cached.iter().any(|(path, _, _)| path == "src/orphan.ts"),
+        "a deleted file is evicted from the cache"
+    );
+}
+
+#[test]
 fn rejects_missing_repository_roots() {
     let temp = TempDir::new().expect("temp dir");
     let database = Database::open_in_memory().expect("database");

@@ -19,7 +19,11 @@ const SCREENS: { title: string; body: string }[] = [
   },
   {
     title: "Impact analysis",
-    body: "Walks the resolved import graph backwards from a file to find direct and transitive dependents, grouped by depth, and reports cycles that a change would travel through.",
+    body: "Walks the resolved import graph backwards from a file to find direct and transitive dependents, grouped by depth, and reports cycles that a change would travel through. The same screen simulates deleting the file: it reports the edges that would break, the dependents that would be left with no other provider, and how many files and edges would remain. The index itself is never modified.",
+  },
+  {
+    title: "Time-lapse",
+    body: "Sampled dependency history. For each sampled commit a temporary git worktree is checked out, indexed in memory and removed again, so a frame is a real reconstruction of that commit rather than data borrowed from the present. Selecting a frame shows its files, edge count, cycles and health.",
   },
   {
     title: "Git intelligence",
@@ -27,7 +31,11 @@ const SCREENS: { title: string; body: string }[] = [
   },
   {
     title: "Quality",
-    body: "Eleven rules evaluated against the index: dependency cycles, unresolved imports, parse errors, large files, long functions, high fan-in and fan-out, god objects, unused exports, orphan files and hotspots.",
+    body: "Twelve rules evaluated against the index: dependency cycles, unresolved imports, parse errors, large files, long functions, high fan-in and fan-out, god objects, unused exports, orphan files, hotspots and exposed secrets. Secret findings name only the kind and the line; the value is never stored. The health score is a density, not a raw penalty, so it stays meaningful on small and large repositories.",
+  },
+  {
+    title: "Ownership",
+    body: "Per file contributor shares and a bus factor: the number of authors that together made 80% of a file's commits. A single-author file that other files depend on is flagged as a knowledge risk. The repository bus factor is the number of authors covering half of the committed files.",
   },
   {
     title: "AI assistant",
@@ -40,8 +48,9 @@ const LIMITATIONS: string[] = [
   "Unresolved imports are stored as unresolved with provenance instead of being dropped or invented.",
   "CodeCursor talks to model providers over plain HTTP only. Local runtimes on 127.0.0.1 work; hosted HTTPS endpoints are rejected with an explicit TLS-not-supported error.",
   "Storage uses the SQLite library shipped with Windows (winsqlite3), including FTS5.",
-  "There is no file system watcher: the index is refreshed by running an index again, so the views always reflect a completed run.",
-  "Git history is read by running the git executable with a fixed argument list; repository state is never modified.",
+  "There is no native file system watcher: `codecursor index --watch` and the desktop Auto-refresh toggle poll the repository, and unchanged files are served from the parse cache.",
+  "Git history is read by running the git executable with a fixed argument list; the working tree is never modified. Building the time-lapse adds detached worktrees under the system temp folder and removes them again, so the repository keeps its branches and its working tree.",
+  "The interface is available in English and Hindi. Rust messages stay English.",
 ];
 
 export default function Docs() {
@@ -49,8 +58,8 @@ export default function Docs() {
     <div className="flex flex-col gap-4">
       <Section title="How CodeCursor works" subtitle="Local-first developer intelligence">
         <ol className="list-decimal space-y-1 pl-5 text-sm text-muted">
-          <li>Scan the working tree, honouring exclude rules and .gitignore patterns.</li>
-          <li>Parse each supported source file into symbols, imports, exports and calls.</li>
+          <li>Scan the working tree, honouring exclude rules and .gitignore patterns, and detect credentials.</li>
+          <li>Parse each supported source file into symbols, imports, exports and calls, reusing the cached analysis of unchanged files.</li>
           <li>Resolve every import to a file, package or nothing, keeping a resolution status.</li>
           <li>Build the dependency graph, strongly connected components and impact queries.</li>
           <li>Evaluate the quality rules against the indexed facts.</li>

@@ -64,6 +64,47 @@ pub struct GitIntelligence {
     pub truncated: bool,
 }
 
+/// Optional restrictions applied while reading git history.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitFilter {
+    /// Branch or revision to walk instead of HEAD.
+    pub branch: Option<String>,
+    /// Author name or email pattern understood by `git log --author`.
+    pub author: Option<String>,
+    /// Commits after this date (`git log --since`).
+    pub since: Option<String>,
+    /// Commits before this date (`git log --until`).
+    pub until: Option<String>,
+}
+
+impl GitFilter {
+    pub fn is_empty(&self) -> bool {
+        self.branch.is_none()
+            && self.author.is_none()
+            && self.since.is_none()
+            && self.until.is_none()
+    }
+
+    /// Arguments appended to every `git log` invocation.
+    fn log_arguments(&self) -> Vec<String> {
+        let mut arguments = Vec::new();
+        if let Some(author) = self
+            .author
+            .as_ref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            arguments.push(format!("--author={}", author.trim()));
+        }
+        if let Some(since) = self.since.as_ref().filter(|value| !value.trim().is_empty()) {
+            arguments.push(format!("--since={}", since.trim()));
+        }
+        if let Some(until) = self.until.as_ref().filter(|value| !value.trim().is_empty()) {
+            arguments.push(format!("--until={}", until.trim()));
+        }
+        arguments
+    }
+}
+
 impl GitIntelligence {
     pub fn commit_count(&self) -> usize {
         self.commits.len()
@@ -107,8 +148,9 @@ fn run_git(root: &Path, arguments: &[&str]) -> Result<String> {
 }
 /// Collect git intelligence for a repository root.
 ///
-/// `max_commits` bounds the walk so that indexing stays fast on huge histories.
-pub fn inspect(root: &Path, max_commits: usize) -> Result<GitIntelligence> {
+/// `max_commits` bounds the walk so that indexing stays fast on huge histories;
+/// `filter` optionally restricts the walk to a branch, an author or a date range.
+pub fn inspect(root: &Path, max_commits: usize, filter: &GitFilter) -> Result<GitIntelligence> {
     if !git_available() {
         return Err(GitError::NotAvailable);
     }
@@ -137,31 +179,46 @@ pub fn inspect(root: &Path, max_commits: usize) -> Result<GitIntelligence> {
         });
     }
 
+    // The branch is resolved to a commit first, so it can never be read as a
+    // command line option by git log.
+    let revision =
+        match filter
+            .branch
+            .as_ref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            Some(branch) => {
+                let spec = format!("{}^{{commit}}", branch.trim());
+                let resolved = run_git(root, &["rev-parse", "--verify", "--quiet", &spec])
+                    .map_err(|_| GitError::Command {
+                        command: format!("git rev-parse --verify {}", branch),
+                        message: "unknown branch or revision".to_string(),
+                    })?;
+                Some(resolved.trim().to_string())
+            }
+            None => None,
+        };
+
     let limit = max_commits.clamp(1, 5000);
     let limit_flag = format!("-n{}", limit);
     let pretty = format!("--pretty=format:{}%H|%an|%ae|%aI|%s", RECORD_MARKER);
-    let numstat = run_git(
-        root,
-        &[
-            "log",
-            &limit_flag,
-            "--no-merges",
-            "--no-renames",
-            "--numstat",
-            &pretty,
-        ],
-    )?;
-    let name_status = run_git(
-        root,
-        &[
-            "log",
-            &limit_flag,
-            "--no-merges",
-            "--no-renames",
-            "--name-status",
-            &pretty,
-        ],
-    )?;
+    let extras = filter.log_arguments();
+    let mut base: Vec<&str> = vec!["log", &limit_flag, "--no-merges", "--no-renames"];
+    let revision_ref = revision.as_deref();
+    if let Some(revision) = revision_ref {
+        base.push(revision);
+    }
+    for extra in &extras {
+        base.push(extra);
+    }
+    let mut numstat_args = base.clone();
+    numstat_args.push("--numstat");
+    numstat_args.push(&pretty);
+    let numstat = run_git(root, &numstat_args)?;
+    let mut name_status_args = base;
+    name_status_args.push("--name-status");
+    name_status_args.push(&pretty);
+    let name_status = run_git(root, &name_status_args)?;
 
     let statuses = parse_name_status(&name_status);
     let mut commits = parse_numstat(&numstat);
@@ -183,6 +240,76 @@ pub fn inspect(root: &Path, max_commits: usize) -> Result<GitIntelligence> {
         commits,
         truncated,
     })
+}
+
+/// One path changed between two revisions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitPathChange {
+    pub path: String,
+    pub change_type: String,
+}
+
+/// A revision that git accepted, so it can never be read as an option.
+pub fn resolve_revision(root: &Path, revision: &str) -> Result<String> {
+    let trimmed = revision.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.chars().any(char::is_control) {
+        return Err(GitError::Command {
+            command: "git rev-parse".to_string(),
+            message: format!("invalid revision: {revision}"),
+        });
+    }
+    let spec = format!("{trimmed}^{{commit}}");
+    let output = run_git(root, &["rev-parse", "--verify", "--quiet", &spec]).map_err(|_| {
+        GitError::Command {
+            command: format!("git rev-parse --verify {trimmed}"),
+            message: "unknown revision".to_string(),
+        }
+    })?;
+    let sha = output.trim().to_string();
+    if sha.is_empty() {
+        return Err(GitError::Command {
+            command: format!("git rev-parse --verify {trimmed}"),
+            message: "unknown revision".to_string(),
+        });
+    }
+    Ok(sha)
+}
+
+/// Files changed between two revisions, read from the git CLI.
+///
+/// Both revisions are verified before they are used, and the diff runs against
+/// the resolved commit ids, so user input can never become a git option.
+pub fn changed_files(root: &Path, base: &str, head: &str) -> Result<Vec<GitPathChange>> {
+    if !git_available() {
+        return Err(GitError::NotAvailable);
+    }
+    let base = resolve_revision(root, base)?;
+    let head = resolve_revision(root, head)?;
+    let output = run_git(
+        root,
+        &["diff", "--name-status", "--no-renames", &base, &head],
+    )?;
+    let mut changes = Vec::new();
+    for line in output.lines() {
+        let mut parts = line.splitn(2, '\t');
+        let (Some(status), Some(path)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let label = match status.chars().next().unwrap_or('M') {
+            'A' => "added",
+            'D' => "deleted",
+            'R' => "renamed",
+            'C' => "copied",
+            'T' => "typechange",
+            _ => "modified",
+        };
+        changes.push(GitPathChange {
+            path: normalize_path(path),
+            change_type: label.to_string(),
+        });
+    }
+    changes.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(changes)
 }
 
 fn parse_numstat(output: &str) -> Vec<GitCommit> {

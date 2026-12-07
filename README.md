@@ -23,19 +23,31 @@ numbers you see in the UI are the numbers the analysers computed.
 | Area | What it does |
 | --- | --- |
 | Repository scanning | Walks the working tree, honours exclude rules and a hand written `.gitignore` matcher, hashes files and classifies languages |
+| Incremental indexing | Analyses are cached per file by content hash, so unchanged files are never parsed again; the watch loop and the desktop auto-refresh reuse the cache |
 | Parsing | Structural token based analysers for TypeScript, TSX, JavaScript, JSX, Python, Rust, JSON, CSS, SCSS, HTML, Markdown, Shell, TOML, YAML and SQL |
 | Import resolution | Resolves relative files, index files, aliases, Rust modules, Python packages and workspace crates; classifies each import as resolved, partially resolved, unresolved, external or ambiguous |
 | Repository Intelligence Graph | Path based dependency graph with cycles (strongly connected components), hubs, entry points, isolated files and neighbourhood queries |
 | Architecture view | Interactive dependency graph rendered with Cytoscape: three layouts (force, concentric, layered), nodes sized by degree, neighbours highlighted on selection, inline inspector with dependents and dependencies, double-click opens the file |
-| Impact analysis | Direct and transitive dependents of a file, grouped by depth, with the cycles a change could travel through |
+| Impact analysis | Direct and transitive dependents of a file, grouped by depth, with the cycles a change could travel through; the same screen simulates deleting the file and reports the edges that would break |
+| Bulk and rename simulation | Several files can be removed at once, and a rename reports every import it would require, with exact new specifiers for relative JS/TS imports |
+| Dependency time-lapse | Sampled commits reconstructed one by one in temporary git worktrees: file and edge counts, cycles and health for each frame, with every commit that could not be rebuilt reported together with its reason |
+| Ownership | Per file contributor shares, bus factor and knowledge-risk flags, read from the stored commit history |
 | Search | SQLite FTS5 index over files, symbols and imports with `kind:`, `lang:` and `path:` filters and prefix matching |
-| Git intelligence | Commits, per file churn, hotspots, co-change pairs and author counts read from the git CLI |
-| Quality | Eleven rules evaluated against indexed facts, aggregated into a density based health score with a letter grade and the evidence behind it |
+| Git intelligence | Commits, per file churn, hotspots, co-change pairs and author counts read from the git CLI, optionally filtered by branch, author and date range |
+| Commit diff | Files changed between two revisions from git, plus import and edge deltas from both commits reconstructed in temporary worktrees |
+| Quality | Twelve rules evaluated against indexed facts, including secrets detected without ever storing their value, aggregated into a density based health score with a letter grade and the evidence behind it |
+| Quality gate | `codecursor check` compares the index against a JSON baseline and exits non-zero on drift, for CI |
+| Workspaces | Repository groups plus per repository excludes, included languages, quality thresholds and health threshold |
+| Read-only SQL | One SELECT or CTE per query, enforced by keyword, `sqlite3_stmt_readonly` and `PRAGMA query_only` |
+| Exports | Snapshot, findings and time-lapse as JSON, CSV or Markdown |
+| Alerts | Watchlist thresholds and health score crossings surfaced as in-app notifications |
+| Interface languages | English and Hindi resources behind one key lookup, switchable in Settings |
 | AI assistant | Answers grounded in a context bundle built from the index; uses a configured model provider or answers from the index alone and says which |
 
 ## Screens
 
-Overview, Architecture, Quality, Impact, Explorer, Search, Git history, Assistant, Documentation and Settings.
+Overview, Architecture, Quality, Impact, Time-lapse, Ownership, Explorer, Search, Git history, Assistant, Documentation
+and Settings.
 
 The interface is built from one set of design tokens with a dark and a light theme; every chart, the graph and the
 code view read the same tokens, so switching the theme never leaves a panel unreadable. The sidebar collapses to
@@ -102,23 +114,37 @@ The `codecursor` binary exposes the same service layer without a UI:
 
 ```powershell
 cargo run --release -p codecursor-cli -- index . 
+cargo run --release -p codecursor-cli -- index . --branch main --author ada --since 2024-01-01
 cargo run --release -p codecursor-cli -- overview .
 cargo run --release -p codecursor-cli -- search . "kind:symbol DependencyGraph"
 cargo run --release -p codecursor-cli -- impact . crates/graph/src/lib.rs --depth 4
+cargo run --release -p codecursor-cli -- remove-sim . crates/graph/src/lib.rs crates/core/src/model.rs
+cargo run --release -p codecursor-cli -- rename-sim . crates/graph/src/lib.rs crates/graph/src/graph.rs
+cargo run --release -p codecursor-cli -- commit-diff . HEAD~3 HEAD --graph
+cargo run --release -p codecursor-cli -- ownership . --limit 20
+cargo run --release -p codecursor-cli -- history-build .
+cargo run --release -p codecursor-cli -- history . --limit 40
 cargo run --release -p codecursor-cli -- quality . --limit 20
+cargo run --release -p codecursor-cli -- check . --min-score 70
+cargo run --release -p codecursor-cli -- sql . "SELECT path, line_count FROM files ORDER BY line_count DESC LIMIT 10"
+cargo run --release -p codecursor-cli -- export . --what findings --format markdown --out findings.md
 cargo run --release -p codecursor-cli -- git . --limit 20
 cargo run --release -p codecursor-cli -- ask . "which files form dependency cycles?"
 ```
 
-Add `--json` to any command for machine readable output, and `--db <path>` to use a specific database file.
+`check` exits with code 1 when its policy fails, so it can gate a pipeline. Add `--json` to any command for
+machine readable output, and `--db <path>` to use a specific database file.
 
 ## Configuration
 
-Index settings are stored per repository:
+Index settings are stored per repository in the database (`repository_settings`) and edited in Settings or
+through the CLI defaults:
 
 - `excluded_directories` and `excluded_patterns` (defaults cover `.git`, `node_modules`, `target`, `dist`, `build`, `.venv`, `__pycache__`)
 - `max_file_size_bytes` (2 MiB default), `max_files` (200 000 default)
 - `respect_gitignore`, `include_hidden`, `follow_symlinks`
+- `included_languages` (empty means every language), and the quality thresholds used by the twelve rules
+- `health_threshold`, the score below which an alert is raised
 
 Assistant settings are stored in the same database:
 

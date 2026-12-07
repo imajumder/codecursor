@@ -1,6 +1,7 @@
 import { Component, type ReactNode } from "react";
 import { AlertTriangle, Info } from "lucide-react";
-import { BACKEND_HINT, backendAvailable } from "./api";
+import { backendAvailable } from "./api";
+import { useI18n } from "./i18n";
 
 export type Tone = "primary" | "secondary" | "success" | "warning" | "danger";
 
@@ -163,11 +164,12 @@ export function Empty(props: { title: string; message: string; action?: ReactNod
 }
 
 export function ErrorBox(props: { message: string; title?: string }) {
+  const { t } = useI18n();
   return (
     <div className="flex items-start gap-3 rounded-lg border border-danger/40 bg-danger/10 px-4 py-3 text-sm text-ink">
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
       <div className="min-w-0">
-        <p className="font-medium">{props.title ?? "Request failed"}</p>
+        <p className="font-medium">{props.title ?? t("common.requestFailed")}</p>
         <p className="text-[11.5px] text-muted">{props.message}</p>
       </div>
     </div>
@@ -175,13 +177,14 @@ export function ErrorBox(props: { message: string; title?: string }) {
 }
 
 export function BackendNotice() {
+  const { t } = useI18n();
   if (backendAvailable) return null;
   return (
     <div className="mb-4 flex items-start gap-3 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm">
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
       <div>
-        <p className="font-medium text-ink">Backend not connected</p>
-        <p className="text-[11.5px] text-muted">{BACKEND_HINT}</p>
+        <p className="font-medium text-ink">{t("backend.notConnected")}</p>
+        <p className="text-[11.5px] text-muted">{t("backend.hint")}</p>
       </div>
     </div>
   );
@@ -207,14 +210,21 @@ export class ViewBoundary extends Component<{ children: ReactNode; view: string 
   render() {
     if (this.state.error) {
       return (
-        <ErrorBox
-          title="This screen could not be drawn"
-          message={this.state.error.message + " Switch to another screen and come back, or reindex the repository."}
+        <BoundaryError
+          message={
+            this.state.error.message +
+            " Switch to another screen and come back, or reindex the repository."
+          }
         />
       );
     }
     return this.props.children;
   }
+}
+
+function BoundaryError({ message }: { message: string }) {
+  const { t } = useI18n();
+  return <ErrorBox title={t("boundary.title")} message={message} />;
 }
 
 export function Badge(props: { children: ReactNode; tone?: string }) {
@@ -242,10 +252,11 @@ export function Badge(props: { children: ReactNode; tone?: string }) {
 }
 
 export function Spinner(props: { label?: string }) {
+  const { t } = useI18n();
   return (
     <div className="flex items-center gap-2 text-[11.5px] text-muted">
       <span className="h-3 w-3 animate-spin rounded-full border-2 border-line border-t-primary" />
-      {props.label ?? "Loading"}
+      {props.label ?? t("common.loading")}
     </div>
   );
 }

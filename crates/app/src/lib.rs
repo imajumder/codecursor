@@ -4,7 +4,14 @@
 //! screen in CodeCursor is backed by a single, testable implementation of the
 //! repository intelligence queries.
 
+pub mod alerts;
 pub mod assistant;
+pub mod check;
+pub mod diff;
+pub mod export;
+pub mod history;
+pub mod ownership;
+pub mod settings;
 pub mod views;
 
 use std::path::Path;
@@ -26,8 +33,8 @@ pub use codecursor_graph::ImpactReport;
 pub use codecursor_indexer::Stage;
 pub use codecursor_search::{ParsedQuery, SearchOutcome};
 pub use codecursor_storage::types::{
-    CommitRecord, FileRecord, FindingRecord, IndexRun, LanguageStat, RepositoryCounts,
-    RepositoryRecord,
+    CommitRecord, FileRecord, FindingRecord, HistoryFrame, IndexRun, LanguageStat,
+    RepositoryCounts, RepositoryRecord,
 };
 pub use views::*;
 
@@ -386,6 +393,219 @@ impl AppService {
         Ok(graph.impact(path, depth.clamp(1, 12)))
     }
 
+    /// What deleting one file would break, computed without touching the index.
+    pub fn simulate_removal(&self, repository_id: i64, path: &str) -> Result<RemovalSimulation> {
+        let graph = self.load_graph(repository_id)?;
+        if graph.node_index(path).is_none() {
+            return Err(AppError::FileNotFound(path.to_string()));
+        }
+        let incoming = graph.dependents(path);
+        let mut direct: Vec<String> = incoming.iter().map(|edge| edge.from.clone()).collect();
+        direct.sort();
+        direct.dedup();
+        let impact = graph.impact(path, 12);
+        let orphaned: Vec<String> = direct
+            .iter()
+            .filter(|dependent| {
+                graph
+                    .dependencies(dependent)
+                    .iter()
+                    .all(|edge| edge.to == path)
+            })
+            .cloned()
+            .collect();
+        let cycles_affected = graph
+            .cycles()
+            .iter()
+            .filter(|cycle| cycle.files.iter().any(|file| file == path))
+            .count() as u32;
+        let outgoing = graph.dependencies(path).len() as u32;
+        let broken = incoming.len() as u32;
+        Ok(RemovalSimulation {
+            path: path.to_string(),
+            direct_dependents: direct,
+            transitive_dependents: impact.transitive_dependents,
+            broken_edges: broken,
+            orphaned,
+            cycles_affected,
+            remaining_nodes: graph.node_count().saturating_sub(1) as u32,
+            remaining_edges: {
+                let self_edges: u32 = graph
+                    .dependencies(path)
+                    .iter()
+                    .filter(|edge| edge.to == path)
+                    .count() as u32;
+                (graph.edge_count() as u32)
+                    .saturating_sub(broken.saturating_add(outgoing).saturating_sub(self_edges))
+            },
+        })
+    }
+
+    /// What deleting several files at once would break.
+    pub fn simulate_removal_many(
+        &self,
+        repository_id: i64,
+        paths: &[String],
+    ) -> Result<BulkRemovalSimulation> {
+        if paths.is_empty() {
+            return Err(AppError::Invalid(
+                "give at least one file path to remove".to_string(),
+            ));
+        }
+        let graph = self.load_graph(repository_id)?;
+        let mut removed: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for path in paths {
+            if graph.node_index(path).is_none() {
+                return Err(AppError::FileNotFound(path.clone()));
+            }
+            removed.insert(path.clone());
+        }
+
+        let mut broken: Vec<BrokenEdge> = Vec::new();
+        for path in &removed {
+            for edge in graph.dependents(path) {
+                if !removed.contains(&edge.from) {
+                    broken.push(BrokenEdge {
+                        from: edge.from.clone(),
+                        to: edge.to.clone(),
+                        kind: edge.kind.clone(),
+                        line: edge.line,
+                    });
+                }
+            }
+        }
+        broken.sort_by(|left, right| {
+            left.from
+                .cmp(&right.from)
+                .then(left.line.cmp(&right.line))
+                .then(left.to.cmp(&right.to))
+        });
+        broken.dedup();
+
+        let direct: std::collections::BTreeSet<String> =
+            broken.iter().map(|edge| edge.from.clone()).collect();
+        let orphaned: Vec<String> = direct
+            .iter()
+            .filter(|dependent| {
+                let dependencies = graph.dependencies(dependent);
+                !dependencies.is_empty()
+                    && dependencies.iter().all(|edge| removed.contains(&edge.to))
+            })
+            .cloned()
+            .collect();
+
+        let mut transitive: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for path in &removed {
+            transitive.extend(graph.impact(path, 12).transitive_dependents);
+        }
+        for path in &removed {
+            transitive.remove(path);
+        }
+
+        let cycles_affected = graph
+            .cycles()
+            .iter()
+            .filter(|cycle| cycle.files.iter().any(|file| removed.contains(file)))
+            .count() as u32;
+        let incident = graph
+            .edges()
+            .iter()
+            .filter(|edge| removed.contains(&edge.from) || removed.contains(&edge.to))
+            .count() as u32;
+        let removed_count = removed.len() as u32;
+
+        Ok(BulkRemovalSimulation {
+            removed: removed.into_iter().collect(),
+            broken_edges: broken,
+            orphaned,
+            transitive_dependents: transitive.into_iter().collect(),
+            cycles_affected,
+            remaining_nodes: (graph.node_count() as u32).saturating_sub(removed_count),
+            remaining_edges: (graph.edge_count() as u32).saturating_sub(incident),
+        })
+    }
+
+    /// What renaming one file would require from its importers.
+    pub fn simulate_rename(
+        &self,
+        repository_id: i64,
+        old_path: &str,
+        new_path: &str,
+    ) -> Result<RenameSimulation> {
+        if old_path == new_path {
+            return Err(AppError::Invalid(
+                "the new path is the same as the old one".to_string(),
+            ));
+        }
+        let new_path = new_path.replace('\\', "/");
+        if new_path.trim().is_empty()
+            || new_path.starts_with('/')
+            || new_path.contains(':')
+            || new_path.split('/').any(|segment| segment == "..")
+        {
+            return Err(AppError::Invalid(format!(
+                "{} is not a repository-relative path",
+                new_path
+            )));
+        }
+        let new_path = new_path.as_str();
+        let graph = self.load_graph(repository_id)?;
+        if graph.node_index(old_path).is_none() {
+            return Err(AppError::FileNotFound(old_path.to_string()));
+        }
+        if graph.node_index(new_path).is_some() {
+            return Err(AppError::Invalid(format!(
+                "{} is already indexed; choose a path that does not exist",
+                new_path
+            )));
+        }
+
+        let mut references: Vec<RenameReference> = Vec::new();
+        for import in self
+            .database
+            .all_imports(repository_id)?
+            .iter()
+            .filter(|import| import.target.as_deref() == Some(old_path))
+        {
+            let (proposed_specifier, reason) =
+                propose_specifier(&import.path, &import.specifier, new_path);
+            references.push(RenameReference {
+                importer: import.path.clone(),
+                line: import.line,
+                specifier: import.specifier.clone(),
+                proposed_specifier,
+                reason,
+            });
+        }
+        references.sort_by(|left, right| {
+            left.importer
+                .cmp(&right.importer)
+                .then(left.line.cmp(&right.line))
+        });
+
+        let dependents: Vec<String> = graph
+            .dependents(old_path)
+            .iter()
+            .map(|edge| edge.from.clone())
+            .collect::<std::collections::BTreeSet<String>>()
+            .into_iter()
+            .collect();
+        let cycles_affected = graph
+            .cycles()
+            .iter()
+            .filter(|cycle| cycle.files.iter().any(|file| file == old_path))
+            .count() as u32;
+
+        Ok(RenameSimulation {
+            old_path: old_path.to_string(),
+            new_path: new_path.to_string(),
+            broken_if_unchanged: references.len() as u32,
+            references,
+            dependents,
+            cycles_affected,
+        })
+    }
+
     pub fn search(&self, repository_id: i64, query: &str, limit: usize) -> Result<SearchOutcome> {
         Ok(run_search(&self.database, repository_id, query, limit)?)
     }
@@ -455,6 +675,16 @@ impl AppService {
         Ok(self.database.language_stats(repository_id)?)
     }
 
+    /// Run one read-only SQL statement against the index database.
+    pub fn run_readonly_sql(&self, query: &str, limit: usize) -> Result<SqlQueryResult> {
+        let rows = self.database.query_readonly(query, limit.clamp(1, 2000))?;
+        Ok(SqlQueryResult {
+            columns: rows.columns,
+            rows: rows.rows,
+            truncated: rows.truncated,
+        })
+    }
+
     pub fn counts(&self, repository_id: i64) -> Result<RepositoryCounts> {
         Ok(self.database.counts(repository_id)?)
     }
@@ -494,4 +724,82 @@ fn health_score_view(
         files: counts.files,
         lines: counts.total_lines,
     }
+}
+
+/// Rewrite a relative JavaScript/TypeScript specifier after a rename.
+///
+/// Returns the proposed specifier, or the reason it cannot be computed
+/// exactly. Python and Rust module paths use their own syntax and are always
+/// reported for manual editing instead of being approximated.
+fn propose_specifier(
+    importer: &str,
+    specifier: &str,
+    new_path: &str,
+) -> (Option<String>, Option<String>) {
+    if importer.ends_with(".py") || importer.ends_with(".rs") {
+        return (
+            None,
+            Some("module path uses its own syntax: update the import manually".to_string()),
+        );
+    }
+    if !specifier.starts_with('.') {
+        return (
+            None,
+            Some(
+                "non-relative specifier: update the package or alias mapping manually".to_string(),
+            ),
+        );
+    }
+    let from: Vec<&str> = importer
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
+    if from.len() < 2 {
+        return (None, Some("importer has no directory".to_string()));
+    }
+    let from_dir = &from[..from.len() - 1];
+    let to: Vec<&str> = new_path
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
+    let mut common = 0usize;
+    while common < from_dir.len() && common < to.len() && from_dir[common] == to[common] {
+        common += 1;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for _ in common..from_dir.len() {
+        parts.push("..".to_string());
+    }
+    let mut tail: Vec<String> = to[common..].iter().map(|part| part.to_string()).collect();
+    if tail.is_empty() {
+        return (
+            None,
+            Some("target is the importer's own directory".to_string()),
+        );
+    }
+    let last = tail.last().cloned().unwrap_or_default();
+    let (stem, extension) = match last.rsplit_once('.') {
+        Some((stem, extension)) => (stem.to_string(), Some(extension.to_string())),
+        None => (last.clone(), None),
+    };
+    let specifier_has_extension = specifier
+        .rsplit('/')
+        .next()
+        .map(|name| name.contains('.'))
+        .unwrap_or(false);
+    if !specifier_has_extension {
+        if stem == "index" {
+            // A directory import keeps pointing at the directory.
+            tail.pop();
+        } else if extension.is_some() {
+            let len = tail.len();
+            tail[len - 1] = stem;
+        }
+    }
+    parts.extend(tail);
+    let mut joined = parts.join("/");
+    if !joined.starts_with('.') {
+        joined = format!("./{joined}");
+    }
+    (Some(joined), None)
 }

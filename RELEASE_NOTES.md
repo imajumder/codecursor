@@ -1,3 +1,84 @@
+# CodeCursor 0.4.0
+
+Enterprise-grade depth across indexing, git intelligence, analysis and automation, without changing the shape of
+the product: the same Rust service layer feeds the desktop app, the CLI and the tests.
+
+## Incremental indexing and auto-refresh
+
+A file is parsed once and then served from a content-hash cache until it changes. The `--watch` loop reuses that
+cache between polls, and the desktop gains an Auto-refresh toggle (5-600 seconds) that runs the incremental index
+while the window is open. There is still no native file watcher; polling is documented instead of hidden.
+
+## Git intelligence
+
+The git walk accepts a branch or revision, an author and a date range (`--branch`, `--author`, `--since`, `--until`),
+and the Git view has a filter bar that reindexes with them. The same screen can now compare two commits: files from
+git, and import/edge deltas from both commits rebuilt in temporary worktrees.
+
+## Analysis and simulation
+
+- **Ownership**: per-file contributor shares, a bus factor (authors covering 80% of a file's commits) and knowledge
+  risk flags, in a new screen and `codecursor ownership`.
+- **Bulk removal and rename simulation**: `remove-sim` accepts several paths, and `rename-sim` lists every import a
+  rename would require, proposing exact new specifiers for relative JS/TS imports.
+- **Secrets scanning**: private keys, provider tokens, JWTs and credential assignments are detected by the scanner
+  and reported by the `secret-exposure` rule. Only the kind and line are stored; the value never leaves the file.
+- **Commit diff**: `codecursor commit-diff <repo> <base> <head> [--graph]`.
+
+## Automation for CI
+
+`codecursor check <repo>` compares the index against a baseline (a JSON file or the stored one), reports new and
+resolved findings and score drift, and exits 1 when the policy fails. Baseline creation, `--min-score`,
+`--max-findings` and `--fail-on drift|new|score|any` are supported.
+
+## Platform integration
+
+- **Workspaces and per-repository settings**: groups of repositories plus excludes, included languages, quality
+  thresholds and a health threshold, edited in Settings.
+- **Read-only SQL console**: one SELECT/CTE, enforced three ways (leading keyword, `sqlite3_stmt_readonly`,
+  `PRAGMA query_only`).
+- **Exports**: snapshot, findings and time-lapse as JSON, CSV or Markdown.
+- **Watchlist and alerts**: in-app notifications when the health score crosses its threshold or a watched metric
+  crosses its limit.
+- **i18n**: English and Hindi resources; the language switcher lives in Settings.
+
+## Schema
+
+SQLite schema version 3 adds workspaces, repository settings, the parse cache, check baselines, the watchlist and
+the health score / reused file counters of each run. A version 2 database is migrated in place on open.
+
+# CodeCursor 0.3.0
+
+Two capabilities that answer questions the current snapshot cannot: how the dependency graph got here, and what a
+deletion would cost.
+
+## Dependency time-lapse
+
+Forty commits, sampled evenly across the first four hundred on the first-parent path, are reconstructed one at a time.
+For each sample a detached `git worktree` is added under the temp folder, indexed into a throwaway in-memory database,
+reduced to the file paths, resolved edges, cycle counts and health score of that commit, and removed again. The live
+index is never touched, and a commit that cannot be checked out is reported with its reason instead of being skipped
+silently.
+
+The new **Time-lapse** screen lists the frames oldest first. Selecting one shows its counters, its commit message and
+the files it contained, so a file that no longer exists can still be seen in the frame where it did.
+
+## Removal simulation
+
+The **Impact** screen and `codecursor remove-sim` now answer "what if this file were deleted": the incoming edges that
+would break, the dependents left without any other provider, the cycles that pass through the file, and the files and
+edges that would remain. It is computed from the stored graph, so trying a deletion never modifies the index.
+
+## Command line
+
+`codecursor history-build <repo>` rebuilds the time-lapse and prints progress, `codecursor history <repo>` renders the
+stored frames, and `codecursor remove-sim <repo> <path>` reports a simulated deletion. All three accept `--json`.
+
+## Schema
+
+SQLite schema version 2 adds `history_frames` and `history_meta`. A database written by 0.2.0 is migrated in place the
+first time it is opened.
+
 # CodeCursor 0.2.0
 
 **See the architecture behind the code.**

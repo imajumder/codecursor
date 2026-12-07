@@ -1,8 +1,17 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderPlus, PanelLeftClose, PanelLeftOpen, Play, Trash2 } from "lucide-react";
-import { api, errorMessage, type AiConfig, type IndexReport } from "../api";
+import { FolderPlus, PanelLeftClose, PanelLeftOpen, Play, RefreshCw, Trash2, Users } from "lucide-react";
+import {
+  api,
+  errorMessage,
+  type AiConfig,
+  type IndexReport,
+  type RepositorySettings,
+  type SqlQueryResult,
+  type WatchlistInput,
+} from "../api";
 import { Badge, ErrorBox, Section, Spinner } from "../components";
+import { LANGUAGES, useI18n } from "../i18n";
 import { useApp } from "../store";
 
 const PROVIDERS = [
@@ -13,13 +22,48 @@ const PROVIDERS = [
 
 export default function SettingsView() {
   const queryClient = useQueryClient();
-  const { repositoryId, setRepository, theme, setTheme, sidebarCollapsed, toggleSidebar } = useApp();
+  const {
+    repositoryId,
+    setRepository,
+    theme,
+    setTheme,
+    sidebarCollapsed,
+    toggleSidebar,
+    autoRefresh,
+    autoRefreshSeconds,
+    toggleAutoRefresh,
+    setAutoRefreshSeconds,
+  } = useApp();
   const [path, setPath] = useState("");
   const [includeGit, setIncludeGit] = useState(true);
   const [maxCommits, setMaxCommits] = useState(200);
   const [report, setReport] = useState<IndexReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<AiConfig | null>(null);
+
+  // Repository settings editor.
+  const [settingsDraft, setSettingsDraft] = useState<RepositorySettings | null>(null);
+  const [excludedDirs, setExcludedDirs] = useState("");
+  const [excludedPatterns, setExcludedPatterns] = useState("");
+  const [includedLanguages, setIncludedLanguages] = useState("");
+
+  // Workspaces.
+  const [workspaceName, setWorkspaceName] = useState("");
+  const [workspaceDescription, setWorkspaceDescription] = useState("");
+
+  // Watchlist editor.
+  const [watchDraft, setWatchDraft] = useState<WatchlistInput[]>([]);
+  const [watchPath, setWatchPath] = useState("");
+  const [watchMetric, setWatchMetric] = useState("lines");
+  const [watchThreshold, setWatchThreshold] = useState(500);
+
+  // Read-only SQL console.
+  const [sql, setSql] = useState(
+    "SELECT path, language, line_count, dependent_count FROM files ORDER BY dependent_count DESC LIMIT 20",
+  );
+  const [sqlResult, setSqlResult] = useState<SqlQueryResult | null>(null);
+  const [sqlError, setSqlError] = useState<string | null>(null);
+  const { t, language, setLanguage } = useI18n();
 
   const repositories = useQuery({ queryKey: ["repositories"], queryFn: api.listRepositories });
   const aiConfig = useQuery({
@@ -30,6 +74,36 @@ export default function SettingsView() {
       return config;
     },
   });
+  const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: api.listWorkspaces });
+  const repositorySettings = useQuery({
+    queryKey: ["repository-settings", repositoryId],
+    queryFn: () => api.repositorySettings(repositoryId!),
+    enabled: repositoryId !== null,
+  });
+  const alerts = useQuery({
+    queryKey: ["alerts", repositoryId],
+    queryFn: () => api.alerts(repositoryId!),
+    enabled: repositoryId !== null,
+  });
+
+  useEffect(() => {
+    if (!repositorySettings.data) return;
+    setSettingsDraft(repositorySettings.data);
+    setExcludedDirs(repositorySettings.data.scan.excluded_directories.join("\n"));
+    setExcludedPatterns(repositorySettings.data.scan.excluded_patterns.join("\n"));
+    setIncludedLanguages(repositorySettings.data.included_languages.join(", "));
+  }, [repositorySettings.data]);
+
+  useEffect(() => {
+    if (!alerts.data) return;
+    setWatchDraft(
+      alerts.data.watchlist.map((entry) => ({
+        path: entry.path,
+        metric: entry.metric,
+        threshold: entry.threshold,
+      })),
+    );
+  }, [alerts.data]);
 
   const addRepository = useMutation({
     mutationFn: async (root: string) => {
@@ -75,16 +149,86 @@ export default function SettingsView() {
     onError: (cause) => setError(errorMessage(cause)),
   });
 
+  const saveWorkspace = useMutation({
+    mutationFn: () => api.saveWorkspace(workspaceName, workspaceDescription),
+    onSuccess: async () => {
+      setWorkspaceName("");
+      setWorkspaceDescription("");
+      await queryClient.invalidateQueries({ queryKey: ["workspaces"] });
+    },
+    onError: (cause) => setError(errorMessage(cause)),
+  });
+
+  const removeWorkspace = useMutation({
+    mutationFn: (workspaceId: number) => api.removeWorkspace(workspaceId),
+    onSuccess: async () => queryClient.invalidateQueries({ queryKey: ["workspaces"] }),
+    onError: (cause) => setError(errorMessage(cause)),
+  });
+
+  const assignWorkspace = useMutation({
+    mutationFn: (workspaceId: number) => api.assignRepository(workspaceId, repositoryId!),
+    onSuccess: async () => queryClient.invalidateQueries({ queryKey: ["workspaces"] }),
+    onError: (cause) => setError(errorMessage(cause)),
+  });
+
+  const unassignWorkspace = useMutation({
+    mutationFn: (workspaceId: number) => api.unassignRepository(workspaceId, repositoryId!),
+    onSuccess: async () => queryClient.invalidateQueries({ queryKey: ["workspaces"] }),
+    onError: (cause) => setError(errorMessage(cause)),
+  });
+
+  const saveSettings = useMutation({
+    mutationFn: (settings: RepositorySettings) =>
+      api.saveRepositorySettings(repositoryId!, settings),
+    onSuccess: async () =>
+      queryClient.invalidateQueries({ queryKey: ["repository-settings", repositoryId] }),
+    onError: (cause) => setError(errorMessage(cause)),
+  });
+
+  const saveWatchlist = useMutation({
+    mutationFn: () => api.saveWatchlist(repositoryId!, watchDraft),
+    onSuccess: async () => queryClient.invalidateQueries({ queryKey: ["alerts", repositoryId] }),
+    onError: (cause) => setError(errorMessage(cause)),
+  });
+
+  const runSql = useMutation({
+    mutationFn: () => api.runSql(repositoryId!, sql),
+    onSuccess: (result) => {
+      setSqlResult(result);
+      setSqlError(null);
+    },
+    onError: (cause) => {
+      setSqlResult(null);
+      setSqlError(errorMessage(cause));
+    },
+  });
+
   const current = repositories.data?.find((entry) => entry.repository.id === repositoryId) ?? null;
 
   return (
     <div className="flex flex-col gap-4">
       {error ? <ErrorBox message={error} /> : null}
 
-      <Section title="Appearance" subtitle="Applies immediately and is remembered on this machine">
+      <Section title={t("settings.appearance")} subtitle={t("settings.appearanceHint")}>
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <span className="label">Theme</span>
+            <span className="label">{t("settings.language")}</span>
+            <div className="segmented">
+              {LANGUAGES.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  className={"segmented-item " + (language === option.id ? "segmented-item-active" : "")}
+                  onClick={() => setLanguage(option.id)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1.5 text-[11px] leading-snug text-muted">{t("settings.languageHint")}</p>
+          </div>
+          <div>
+            <span className="label">{t("settings.theme")}</span>
             <div className="segmented">
               {(["dark", "light"] as const).map((option) => (
                 <button
@@ -93,16 +237,16 @@ export default function SettingsView() {
                   className={"segmented-item " + (theme === option ? "segmented-item-active" : "")}
                   onClick={() => setTheme(option)}
                 >
-                  {option === "dark" ? "Dark" : "Light"}
+                  {option === "dark" ? t("settings.dark") : t("settings.light")}
                 </button>
               ))}
             </div>
             <p className="mt-1.5 text-[11px] leading-snug text-muted">
-              Both themes use the same palette tokens, so charts, the graph and code views stay legible.
+              {t("settings.themeHint")}
             </p>
           </div>
           <div>
-            <span className="label">Sidebar</span>
+            <span className="label">{t("settings.sidebar")}</span>
             <div className="flex items-center gap-2">
               <button type="button" className="btn" onClick={toggleSidebar}>
                 {sidebarCollapsed ? (
@@ -110,19 +254,43 @@ export default function SettingsView() {
                 ) : (
                   <PanelLeftClose className="h-3.5 w-3.5" />
                 )}
-                {sidebarCollapsed ? "Expand" : "Collapse"}
+                {sidebarCollapsed ? t("settings.expand") : t("settings.collapse")}
               </button>
               <span className="kbd">Ctrl</span>
               <span className="kbd">B</span>
             </div>
             <p className="mt-1.5 text-[11px] leading-snug text-muted">
-              Collapsed mode keeps icons only, which leaves the graph the full width of the window.
+              {t("settings.sidebarHint")}
+            </p>
+          </div>
+          <div className="sm:col-span-2">
+            <span className="label">{t("settings.autoRefresh")}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className={"btn " + (autoRefresh ? "border-primary/50 text-primary" : "")}
+                onClick={toggleAutoRefresh}
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> {autoRefresh ? t("settings.on") : t("settings.off")}
+              </button>
+              <input
+                className="input w-24"
+                type="number"
+                min={5}
+                max={600}
+                value={autoRefreshSeconds}
+                onChange={(event) => setAutoRefreshSeconds(Number(event.target.value) || 15)}
+              />
+              <span className="text-[11.5px] text-muted">{t("settings.secondsBetween")}</span>
+            </div>
+            <p className="mt-1.5 text-[11px] leading-snug text-muted">
+              {t("settings.autoRefreshHint")}
             </p>
           </div>
         </div>
       </Section>
 
-      <Section title="Repositories" subtitle="Folders registered with CodeCursor">
+      <Section title={t("settings.repositories")} subtitle={t("settings.repositoriesHint")}>
         {repositories.isLoading ? <Spinner /> : null}
         <ul className="mb-3 flex flex-col gap-2">
           {(repositories.data ?? []).map((entry) => (
@@ -145,7 +313,7 @@ export default function SettingsView() {
                   onClick={() => setRepository(entry.repository.id)}
                   disabled={entry.repository.id === repositoryId}
                 >
-                  Select
+                  {t("settings.select")}
                 </button>
                 <button
                   type="button"
@@ -153,7 +321,7 @@ export default function SettingsView() {
                   onClick={() => removeRepository.mutate(entry.repository.id)}
                   disabled={removeRepository.isPending}
                 >
-                  <Trash2 className="h-3.5 w-3.5" /> Remove
+                  <Trash2 className="h-3.5 w-3.5" /> {t("settings.remove")}
                 </button>
               </div>
             </li>
@@ -172,12 +340,383 @@ export default function SettingsView() {
             onClick={() => addRepository.mutate(path)}
             disabled={addRepository.isPending}
           >
-            <FolderPlus className="h-4 w-4" /> Add
+            <FolderPlus className="h-4 w-4" /> {t("header.add")}
           </button>
         </div>
       </Section>
 
-      <Section title="Indexing" subtitle="Applies to the selected repository">
+      <Section
+        title={t("settings.repositorySettings")}
+        subtitle={current ? current.repository.name : t("settings.selectRepositoryFirst")}
+      >
+        {repositoryId === null ? (
+          <p className="text-[11.5px] text-muted">Pick a repository in the header to edit its settings.</p>
+        ) : !settingsDraft ? (
+          <Spinner label="Loading repository settings" />
+        ) : (
+          <div className="flex flex-col gap-3">
+            <div className="grid gap-3 md:grid-cols-2">
+              <label>
+                <span className="label">Excluded directories (one per line)</span>
+                <textarea
+                  className="input min-h-[76px] font-mono text-[11px]"
+                  value={excludedDirs}
+                  onChange={(event) => setExcludedDirs(event.target.value)}
+                />
+              </label>
+              <label>
+                <span className="label">Excluded patterns (one per line)</span>
+                <textarea
+                  className="input min-h-[76px] font-mono text-[11px]"
+                  value={excludedPatterns}
+                  onChange={(event) => setExcludedPatterns(event.target.value)}
+                />
+              </label>
+              <label>
+                <span className="label">Included languages (comma separated, empty = all)</span>
+                <input
+                  className="input"
+                  placeholder="rust, typescript"
+                  value={includedLanguages}
+                  onChange={(event) => setIncludedLanguages(event.target.value)}
+                />
+              </label>
+              <label>
+                <span className="label">Health threshold for alerts (0-100)</span>
+                <input
+                  className="input"
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={settingsDraft.health_threshold ?? ""}
+                  onChange={(event) =>
+                    setSettingsDraft({
+                      ...settingsDraft,
+                      health_threshold:
+                        event.target.value === "" ? null : Number(event.target.value),
+                    })
+                  }
+                />
+              </label>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              {(
+                [
+                  ["large_file_lines", "Large file (lines)"],
+                  ["long_function_lines", "Long function (lines)"],
+                  ["high_fan_in", "High fan-in"],
+                  ["high_fan_out", "High fan-out"],
+                  ["god_object_members", "God object (members)"],
+                  ["hotspot_commits", "Hotspot (commits)"],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key}>
+                  <span className="label">{label}</span>
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    value={settingsDraft.quality[key]}
+                    onChange={(event) =>
+                      setSettingsDraft({
+                        ...settingsDraft,
+                        quality: {
+                          ...settingsDraft.quality,
+                          [key]: Number(event.target.value) || 1,
+                        },
+                      })
+                    }
+                  />
+                </label>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={saveSettings.isPending}
+                onClick={() =>
+                  saveSettings.mutate({
+                    ...settingsDraft,
+                    scan: {
+                      ...settingsDraft.scan,
+                      excluded_directories: splitLines(excludedDirs),
+                      excluded_patterns: splitLines(excludedPatterns),
+                    },
+                    included_languages: splitCommas(includedLanguages),
+                  })
+                }
+              >
+                Save settings
+              </button>
+              <span className="text-[11px] text-muted">
+                Applied to the next index run of this repository.
+              </span>
+            </div>
+          </div>
+        )}
+      </Section>
+
+      <Section title={t("settings.workspaces")} subtitle={t("settings.workspacesHint")}>
+        {workspaces.isLoading ? <Spinner label="Loading workspaces" /> : null}
+        <ul className="mb-3 flex flex-col gap-2">
+          {(workspaces.data ?? []).map((workspace) => {
+            const assigned = repositoryId !== null && workspace.repository_ids.includes(repositoryId);
+            return (
+              <li
+                key={workspace.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-sidebar px-3 py-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="font-medium text-ink">{workspace.name}</p>
+                  <p className="truncate text-muted">
+                    {workspace.description || "No description"} · {workspace.repository_ids.length} repositories
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {repositoryId !== null ? (
+                    assigned ? (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => unassignWorkspace.mutate(workspace.id)}
+                      >
+                        Unassign
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => assignWorkspace.mutate(workspace.id)}
+                      >
+                        Assign current
+                      </button>
+                    )
+                  ) : null}
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => removeWorkspace.mutate(workspace.id)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Remove
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <div className="flex flex-wrap gap-2">
+          <input
+            className="input flex-1"
+            placeholder="Workspace name"
+            value={workspaceName}
+            onChange={(event) => setWorkspaceName(event.target.value)}
+          />
+          <input
+            className="input flex-1"
+            placeholder="Description (optional)"
+            value={workspaceDescription}
+            onChange={(event) => setWorkspaceDescription(event.target.value)}
+          />
+          <button
+            type="button"
+            className="btn"
+            onClick={() => saveWorkspace.mutate()}
+            disabled={!workspaceName.trim() || saveWorkspace.isPending}
+          >
+            <Users className="h-4 w-4" /> Create
+          </button>
+        </div>
+      </Section>
+
+      <Section
+        title={t("settings.watchlist")}
+        subtitle={t("settings.watchlistHint")}
+      >
+        {repositoryId === null ? (
+          <p className="text-[11.5px] text-muted">Select a repository to configure its watchlist.</p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {watchDraft.length === 0 ? (
+              <p className="text-[11.5px] text-muted">Nothing watched yet.</p>
+            ) : (
+              watchDraft.map((entry, index) => (
+                <div key={index} className="flex flex-wrap items-center gap-2">
+                  <input
+                    className="input min-w-[200px] flex-1 font-mono text-[11.5px]"
+                    value={entry.path}
+                    onChange={(event) =>
+                      setWatchDraft(
+                        watchDraft.map((row, position) =>
+                          position === index ? { ...row, path: event.target.value } : row,
+                        ),
+                      )
+                    }
+                  />
+                  <select
+                    className="input w-32"
+                    value={entry.metric}
+                    onChange={(event) =>
+                      setWatchDraft(
+                        watchDraft.map((row, position) =>
+                          position === index ? { ...row, metric: event.target.value } : row,
+                        ),
+                      )
+                    }
+                  >
+                    {["lines", "findings", "dependents"].map((metric) => (
+                      <option key={metric} value={metric}>
+                        {metric}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    className="input w-24"
+                    type="number"
+                    min={0}
+                    value={entry.threshold}
+                    onChange={(event) =>
+                      setWatchDraft(
+                        watchDraft.map((row, position) =>
+                          position === index
+                            ? { ...row, threshold: Number(event.target.value) || 0 }
+                            : row,
+                        ),
+                      )
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setWatchDraft(watchDraft.filter((_, position) => position !== index))}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))
+            )}
+            <div className="flex flex-wrap items-center gap-2 border-t border-line pt-2">
+              <input
+                className="input min-w-[200px] flex-1 font-mono text-[11.5px]"
+                placeholder="src/core/engine.ts"
+                value={watchPath}
+                onChange={(event) => setWatchPath(event.target.value)}
+              />
+              <select
+                className="input w-32"
+                value={watchMetric}
+                onChange={(event) => setWatchMetric(event.target.value)}
+              >
+                {["lines", "findings", "dependents"].map((metric) => (
+                  <option key={metric} value={metric}>
+                    {metric}
+                  </option>
+                ))}
+              </select>
+              <input
+                className="input w-24"
+                type="number"
+                min={0}
+                value={watchThreshold}
+                onChange={(event) => setWatchThreshold(Number(event.target.value) || 0)}
+              />
+              <button
+                type="button"
+                className="btn"
+                disabled={!watchPath.trim()}
+                onClick={() => {
+                  setWatchDraft([
+                    ...watchDraft,
+                    { path: watchPath.trim(), metric: watchMetric, threshold: watchThreshold },
+                  ]);
+                  setWatchPath("");
+                }}
+              >
+                Add
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => saveWatchlist.mutate()}
+                disabled={saveWatchlist.isPending}
+              >
+                Save watchlist
+              </button>
+              <span className="text-[11px] text-muted">
+                {alerts.data?.alerts.length ?? 0} alert(s) in the current state.
+              </span>
+            </div>
+          </div>
+        )}
+      </Section>
+
+      <Section
+        title={t("settings.sqlConsole")}
+        subtitle={t("settings.sqlConsoleHint")}
+      >
+        {repositoryId === null ? (
+          <p className="text-[11.5px] text-muted">Select a repository to query its index.</p>
+        ) : (
+          <>
+            <textarea
+              className="input min-h-[90px] font-mono text-[11.5px]"
+              value={sql}
+              onChange={(event) => setSql(event.target.value)}
+            />
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => runSql.mutate()}
+                disabled={runSql.isPending || !sql.trim()}
+              >
+                <Play className="h-4 w-4" /> {runSql.isPending ? "Running" : "Run"}
+              </button>
+              <span className="text-[11px] text-muted">
+                Only SELECT/WITH is accepted; SQLite rejects every write itself.
+              </span>
+            </div>
+            {sqlError ? (
+              <div className="mt-2">
+                <ErrorBox message={sqlError} title="Query rejected" />
+              </div>
+            ) : null}
+            {sqlResult ? (
+              <div className="mt-3 max-h-[360px] overflow-auto">
+                <table className="w-full text-left font-mono text-[11px]">
+                  <thead className="sticky top-0 bg-card">
+                    <tr>
+                      {sqlResult.columns.map((column) => (
+                        <th key={column} className="px-2 py-1 text-muted">
+                          {column}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sqlResult.rows.map((row, index) => (
+                      <tr key={index} className="table-row">
+                        {row.map((cell, position) => (
+                          <td key={position} className="max-w-[280px] truncate px-2 py-1" title={String(cell)}>
+                            {cell === null ? "NULL" : String(cell)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {sqlResult.truncated ? (
+                  <p className="mt-1 text-[11px] text-muted">Truncated at 500 rows.</p>
+                ) : null}
+              </div>
+            ) : null}
+          </>
+        )}
+      </Section>
+
+      <Section title={t("settings.indexing")} subtitle={t("settings.indexingHint")}>
         <div className="flex flex-wrap items-end gap-4">
           <label className="flex items-center gap-2 text-sm">
             <input
@@ -231,7 +770,7 @@ export default function SettingsView() {
         ) : null}
       </Section>
 
-      <Section title="AI provider" subtitle="Optional; CodeCursor works fully offline without one">
+      <Section title={t("settings.aiProvider")} subtitle={t("settings.aiProviderHint")}>
         {aiConfig.isLoading || !draft ? (
           <Spinner label="Loading settings" />
         ) : (
@@ -332,4 +871,18 @@ export default function SettingsView() {
       </Section>
     </div>
   );
+}
+
+function splitLines(value: string): string[] {
+  return value
+    .split(/[\r\n]+/)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+function splitCommas(value: string): string[] {
+  return value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
 }

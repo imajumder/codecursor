@@ -3,6 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Bot, Send, User } from "lucide-react";
 import { api, errorMessage, type AssistantAnswer } from "../api";
 import { Badge, ErrorBox, Section, Spinner } from "../components";
+import { useI18n } from "../i18n";
 
 interface Turn {
   id: number;
@@ -12,16 +13,17 @@ interface Turn {
 }
 
 const SUGGESTIONS = [
-  "Which files form dependency cycles?",
-  "What are the current hotspots in git history?",
-  "Which imports could not be resolved?",
-  "How is the quality of this repository?",
-  "Summarise this repository",
+  "assistant.suggestionCycles",
+  "assistant.suggestionHotspots",
+  "assistant.suggestionUnresolved",
+  "assistant.suggestionQuality",
+  "assistant.suggestionSummary",
 ];
 
 export default function Assistant({ repositoryId }: { repositoryId: number }) {
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
+  const { t } = useI18n();
   const config = useQuery({ queryKey: ["ai-config"], queryFn: api.aiConfig });
 
   const ask = useMutation({
@@ -61,34 +63,32 @@ export default function Assistant({ repositoryId }: { repositoryId: number }) {
           <p>
             {config.data.enabled ? (
               <>
-                Model provider configured: <span className="text-ink">{config.data.provider}</span> ·{" "}
-                <span className="text-ink">{config.data.model}</span> at {config.data.base_url}. Answers are grounded in
-                the indexed context below.
+                {t("assistant.providerConfigured")}{" "}
+                <span className="text-ink">{config.data.provider}</span> ·{" "}
+                <span className="text-ink">{config.data.model}</span> {t("assistant.at")}{" "}
+                {config.data.base_url}. {t("assistant.grounded")}
               </>
             ) : (
-              <>
-                No model provider is configured, so answers are generated from the index only and say so. Enable a
-                provider in Settings (Ollama, LM Studio, llama.cpp or any OpenAI compatible HTTP endpoint).
-              </>
+              <>{t("assistant.noProvider")}</>
             )}
           </p>
         ) : (
-          <Spinner label="Reading assistant settings" />
+          <Spinner label={t("assistant.readingSettings")} />
         )}
       </div>
 
       <div className="flex flex-col gap-3">
         {turns.length === 0 ? (
-          <Section title="Ask about this repository" subtitle="Every answer is built from indexed facts">
+          <Section title={t("assistant.askTitle")} subtitle={t("assistant.askHint")}>
             <div className="flex flex-wrap gap-2">
               {SUGGESTIONS.map((suggestion) => (
                 <button
                   key={suggestion}
                   type="button"
                   className="chip hover:border-primary hover:text-ink"
-                  onClick={() => submit(suggestion)}
+                  onClick={() => submit(t(suggestion))}
                 >
-                  {suggestion}
+                  {t(suggestion)}
                 </button>
               ))}
             </div>
@@ -106,16 +106,18 @@ export default function Assistant({ repositoryId }: { repositoryId: number }) {
                 <Bot className="h-4 w-4 text-primary" />
                 {turn.answer ? (
                   turn.answer.fallback ? (
-                    <Badge tone="warning">index only</Badge>
+                    <Badge tone="warning">{t("assistant.indexOnly")}</Badge>
                   ) : (
                     <Badge tone="resolved">
                       {turn.answer.provider} · {turn.answer.model} · {turn.answer.latency_ms} ms
                     </Badge>
                   )
                 ) : (
-                  <span>thinking</span>
+                  <span>{t("assistant.thinking")}</span>
                 )}
-                {turn.answer ? <span>{turn.answer.context_chars} chars of context</span> : null}
+                {turn.answer ? (
+                  <span>{t("assistant.contextChars", { chars: turn.answer.context_chars })}</span>
+                ) : null}
               </div>
               {turn.error ? <ErrorBox message={turn.error} /> : null}
               {turn.answer ? (
@@ -123,12 +125,12 @@ export default function Assistant({ repositoryId }: { repositoryId: number }) {
                   <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink">{turn.answer.text}</p>
                   {turn.answer.sources.length > 0 ? (
                     <p className="mt-3 text-[11px] text-muted">
-                      Sources: {turn.answer.sources.slice(0, 8).join(" · ")}
+                      {t("assistant.sources")} {turn.answer.sources.slice(0, 8).join(" · ")}
                     </p>
                   ) : null}
                 </>
               ) : (
-                <Spinner label="Working" />
+                <Spinner label={t("assistant.working")} />
               )}
             </div>
           </div>
@@ -144,12 +146,12 @@ export default function Assistant({ repositoryId }: { repositoryId: number }) {
       >
         <input
           className="input"
-          placeholder="Ask about architecture, dependencies, quality or history"
+          placeholder={t("assistant.placeholder")}
           value={question}
           onChange={(event) => setQuestion(event.target.value)}
         />
         <button type="submit" className="btn-primary" disabled={ask.isPending}>
-          <Send className="h-4 w-4" /> Send
+          <Send className="h-4 w-4" /> {t("assistant.send")}
         </button>
       </form>
     </div>

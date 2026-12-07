@@ -8,7 +8,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
-use std::time::Instant;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use codecursor_core::{Language, ParseStatus, ScanSettings, SymbolKind};
 use codecursor_gitintel::{GitError, GitIntelligence};
@@ -23,6 +24,8 @@ use codecursor_storage::types::{
 };
 use codecursor_storage::Database;
 use serde::{Deserialize, Serialize};
+
+pub use codecursor_gitintel::{changed_files, resolve_revision, GitFilter, GitPathChange};
 
 /// Errors raised while indexing.
 #[derive(Debug, thiserror::Error)]
@@ -95,7 +98,15 @@ pub struct IndexOptions {
     pub quality: QualitySettings,
     pub include_git: bool,
     pub git_max_commits: usize,
+    /// Optional restriction of the git history (branch, author, dates).
+    pub git_filter: codecursor_gitintel::GitFilter,
+    /// Languages to keep; empty keeps every scanned language.
+    pub included_languages: Vec<String>,
     pub analyze_files: bool,
+    /// Reuse the analysis of files whose content hash did not change.
+    pub incremental: bool,
+    pub watch: bool,
+    pub watch_interval_ms: u64,
 }
 
 impl Default for IndexOptions {
@@ -105,9 +116,57 @@ impl Default for IndexOptions {
             quality: QualitySettings::default(),
             include_git: true,
             git_max_commits: 200,
+            git_filter: codecursor_gitintel::GitFilter::default(),
+            included_languages: Vec::new(),
             analyze_files: true,
+            incremental: true,
+            watch: false,
+            watch_interval_ms: 1000,
         }
     }
+}
+
+/// Parsed analyses kept between runs, keyed by path with their content hash.
+pub type ParseCache = BTreeMap<String, (String, ParsedFile)>;
+
+/// Version of the serialized cache entries; a mismatch is dropped, not guessed.
+const PARSE_CACHE_VERSION: u32 = 1;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CachedParse {
+    version: u32,
+    parsed: ParsedFile,
+}
+
+/// Load the persisted analyses of a repository.
+pub fn load_parse_cache(database: &Database, repository_id: i64) -> ParseCache {
+    let mut cache = ParseCache::new();
+    let Ok(entries) = database.parse_cache(repository_id) else {
+        return cache;
+    };
+    for (path, hash, json) in entries {
+        let Ok(entry) = serde_json::from_str::<CachedParse>(&json) else {
+            continue;
+        };
+        if entry.version == PARSE_CACHE_VERSION {
+            cache.insert(path, (hash, entry.parsed));
+        }
+    }
+    cache
+}
+
+/// Persist the analyses of a repository, replacing the previous set.
+pub fn save_parse_cache(database: &Database, repository_id: i64, cache: &ParseCache) -> Result<()> {
+    let mut entries: Vec<(String, String, String)> = Vec::with_capacity(cache.len());
+    for (path, (hash, parsed)) in cache {
+        let json = serde_json::to_string(&CachedParse {
+            version: PARSE_CACHE_VERSION,
+            parsed: parsed.clone(),
+        })?;
+        entries.push((path.clone(), hash.clone(), json));
+    }
+    database.replace_parse_cache(repository_id, &entries)?;
+    Ok(())
 }
 
 /// Git history summary stored with the run.
@@ -145,6 +204,8 @@ pub struct IndexSnapshot {
     pub payload: IndexPayload,
     pub commits: Vec<IndexedCommit>,
     pub in_memory_parse: Vec<ParseStatus>,
+    /// Files whose analysis came from the cache instead of being parsed again.
+    pub reused_files: u32,
     pub counters: IndexRunCounters,
     pub languages: Vec<LanguageStat>,
     pub resolution: ResolutionStats,
@@ -170,15 +231,21 @@ pub fn index_repository(
     let name = repository_name(&canonical_path);
     let repository = database.upsert_repository(&root_string, &name)?;
     let run_id = database.begin_run(repository.id, &serde_json::to_string(options)?)?;
+    let mut cache = if options.incremental {
+        load_parse_cache(database, repository.id)
+    } else {
+        ParseCache::new()
+    };
 
-    let outcome = build_snapshot(&canonical_path, options, cancel, &mut progress);
+    let outcome =
+        build_snapshot_cached(&canonical_path, options, cancel, &mut progress, &mut cache);
     let snapshot = match outcome {
         Ok(snapshot) => snapshot,
         Err(error) => {
             let counters = IndexRunCounters::default();
             let message = error.to_string();
             database
-                .finish_run(run_id, "failed", &counters, Some(&message))
+                .finish_run(run_id, "failed", &counters, None, Some(&message))
                 .ok();
             database
                 .mark_repository_indexed(repository.id, "failed")
@@ -197,9 +264,77 @@ pub fn index_repository(
     if !snapshot.commits.is_empty() {
         database.store_commits(repository.id, &snapshot.commits)?;
     }
-    database.finish_run(run_id, "success", &snapshot.counters, None)?;
+    save_parse_cache(database, repository.id, &cache)?;
+    database.finish_run(
+        run_id,
+        "success",
+        &snapshot.counters,
+        Some(snapshot.quality.score),
+        None,
+    )?;
     database.mark_repository_indexed(repository.id, "success")?;
     progress(IndexProgress::new(Stage::Done, 0, 0, "index complete"));
+
+    if options.watch {
+        let mut previous = file_fingerprint(&snapshot.payload);
+        loop {
+            if cancel.is_cancelled() {
+                break;
+            }
+            sleep(Duration::from_millis(options.watch_interval_ms.max(1)));
+            if cancel.is_cancelled() {
+                break;
+            }
+            progress(IndexProgress::new(
+                Stage::Scanning,
+                0,
+                0,
+                "watching for changes",
+            ));
+            let outcome = match build_snapshot_cached(
+                &canonical_path,
+                options,
+                cancel,
+                &mut progress,
+                &mut cache,
+            ) {
+                Ok(outcome) => outcome,
+                Err(_error) => {
+                    progress(IndexProgress::new(
+                        Stage::Done,
+                        0,
+                        0,
+                        "watch iteration failed",
+                    ));
+                    break;
+                }
+            };
+            let fingerprint = file_fingerprint(&outcome.payload);
+            if fingerprint != previous {
+                progress(IndexProgress::new(
+                    Stage::Storing,
+                    0,
+                    0,
+                    "changes detected; storing updated index",
+                ));
+                database.store_index(repository.id, &outcome.payload)?;
+                if !outcome.commits.is_empty() {
+                    database.store_commits(repository.id, &outcome.commits)?;
+                }
+                save_parse_cache(database, repository.id, &cache)?;
+                database.finish_run(
+                    run_id,
+                    "success",
+                    &outcome.counters,
+                    Some(outcome.quality.score),
+                    None,
+                )?;
+                database.mark_repository_indexed(repository.id, "success")?;
+                previous = fingerprint;
+            }
+            progress(IndexProgress::new(Stage::Done, 0, 0, "index complete"));
+        }
+    }
 
     Ok(IndexReport {
         repository_id: repository.id,
@@ -224,6 +359,14 @@ pub fn repository_key(path: &Path) -> String {
     normalize_root(path)
 }
 
+fn file_fingerprint(payload: &IndexPayload) -> BTreeMap<String, String> {
+    payload
+        .files
+        .iter()
+        .map(|file| (file.path.clone(), file.content_hash.clone()))
+        .collect()
+}
+
 fn normalize_root(path: &Path) -> String {
     let raw = path.display().to_string();
     let replaced = raw.replace('\\', "/");
@@ -246,6 +389,21 @@ pub fn build_snapshot(
     cancel: &CancellationToken,
     progress: &mut dyn FnMut(IndexProgress),
 ) -> Result<IndexSnapshot> {
+    build_snapshot_cached(root, options, cancel, progress, &mut ParseCache::new())
+}
+
+/// Build the snapshot, reusing cached analyses for unchanged files.
+///
+/// The cache is keyed by path and stores the content hash it was parsed from,
+/// so a changed file is always re-parsed. Entries for files that no longer
+/// exist are dropped at the end of the run.
+pub fn build_snapshot_cached(
+    root: &Path,
+    options: &IndexOptions,
+    cancel: &CancellationToken,
+    progress: &mut dyn FnMut(IndexProgress),
+    cache: &mut ParseCache,
+) -> Result<IndexSnapshot> {
     let started = Instant::now();
     progress(IndexProgress::new(
         Stage::Scanning,
@@ -253,7 +411,7 @@ pub fn build_snapshot(
         0,
         "walking repository",
     ));
-    let outcome = scan_repository(root, &options.scan, cancel, |tick| {
+    let mut outcome = scan_repository(root, &options.scan, cancel, |tick| {
         progress(IndexProgress::new(
             Stage::Scanning,
             tick.files_seen,
@@ -261,6 +419,16 @@ pub fn build_snapshot(
             tick.current_path.clone(),
         ));
     })?;
+    if !options.included_languages.is_empty() {
+        let allowed: BTreeSet<&str> = options
+            .included_languages
+            .iter()
+            .map(String::as_str)
+            .collect();
+        outcome
+            .files
+            .retain(|file| allowed.contains(file.language.as_str()));
+    }
 
     let mut diagnostics: Vec<String> = Vec::new();
     let warnings: Vec<String> = outcome
@@ -273,6 +441,7 @@ pub fn build_snapshot(
     let mut parsed: Vec<Option<ParsedFile>> = Vec::with_capacity(total_files);
     let mut parse_statuses: Vec<ParseStatus> = Vec::with_capacity(total_files);
     let mut contents_parsed = 0usize;
+    let mut reused_files = 0u32;
 
     progress(IndexProgress::new(
         Stage::Parsing,
@@ -307,50 +476,70 @@ pub fn build_snapshot(
             parse_statuses.push(ParseStatus::Skipped);
             continue;
         }
-        let analyzed = match language_supported(file.language) {
-            true => {
-                let full = root.join(&file.path);
-                match fs::read_to_string(&full) {
-                    Ok(source) => {
-                        let result =
-                            codecursor_language::analyze(&file.path, &source, file.language);
-                        match result {
-                            Some(analyzed) => {
-                                for diagnostic in &analyzed.diagnostics {
-                                    if diagnostics.len() < 200 {
-                                        diagnostics.push(format!(
-                                            "{}:{} {}",
-                                            file.path, diagnostic.line, diagnostic.message
-                                        ));
-                                    }
-                                }
-                                contents_parsed += 1;
-                                parse_statuses.push(analyzed.status);
-                                Some(analyzed)
-                            }
-                            None => {
-                                parse_statuses.push(ParseStatus::Unsupported);
-                                None
+        if !language_supported(file.language) {
+            parse_statuses.push(ParseStatus::Unsupported);
+            parsed.push(None);
+            continue;
+        }
+        // An unchanged file keeps the analysis from the previous run.
+        if options.incremental {
+            if let (Some(hash), Some((cached_hash, cached))) =
+                (file.content_hash.as_ref(), cache.get(&file.path))
+            {
+                if cached_hash == hash {
+                    parse_statuses.push(cached.status);
+                    parsed.push(Some(cached.clone()));
+                    contents_parsed += 1;
+                    reused_files += 1;
+                    continue;
+                }
+            }
+        }
+        let full = root.join(&file.path);
+        let analyzed = match fs::read_to_string(&full) {
+            Ok(source) => {
+                let result = codecursor_language::analyze(&file.path, &source, file.language);
+                match result {
+                    Some(analyzed) => {
+                        for diagnostic in &analyzed.diagnostics {
+                            if diagnostics.len() < 200 {
+                                diagnostics.push(format!(
+                                    "{}:{} {}",
+                                    file.path, diagnostic.line, diagnostic.message
+                                ));
                             }
                         }
+                        contents_parsed += 1;
+                        parse_statuses.push(analyzed.status);
+                        if let Some(hash) = &file.content_hash {
+                            cache.insert(file.path.clone(), (hash.clone(), analyzed.clone()));
+                        }
+                        Some(analyzed)
                     }
-                    Err(error) => {
-                        if diagnostics.len() < 200 {
-                            diagnostics
-                                .push(format!("{}: cannot read file ({})", file.path, error));
-                        }
-                        parse_statuses.push(ParseStatus::Skipped);
+                    None => {
+                        parse_statuses.push(ParseStatus::Unsupported);
                         None
                     }
                 }
             }
-            false => {
-                parse_statuses.push(ParseStatus::Unsupported);
+            Err(error) => {
+                if diagnostics.len() < 200 {
+                    diagnostics.push(format!("{}: cannot read file ({})", file.path, error));
+                }
+                parse_statuses.push(ParseStatus::Skipped);
                 None
             }
         };
         parsed.push(analyzed);
     }
+
+    // A file that disappeared must not come back from the cache later.
+    let present: BTreeSet<&str> = outcome
+        .files
+        .iter()
+        .map(|file| file.path.as_str())
+        .collect();
+    cache.retain(|path, _| present.contains(path.as_str()));
 
     let paths: Vec<String> = outcome.files.iter().map(|file| file.path.clone()).collect();
     let modules: Vec<SourceModule<'_>> = outcome
@@ -393,7 +582,7 @@ pub fn build_snapshot(
     let mut commits: Vec<IndexedCommit> = Vec::new();
     if options.include_git {
         progress(IndexProgress::new(Stage::Git, 0, 0, "reading git history"));
-        match codecursor_gitintel::inspect(root, options.git_max_commits) {
+        match codecursor_gitintel::inspect(root, options.git_max_commits, &options.git_filter) {
             Ok(history) => {
                 git = summarize_git(&history);
                 commits = convert_commits(history);
@@ -452,6 +641,7 @@ pub fn build_snapshot(
                     .map(|value| value.exports.as_slice())
                     .unwrap_or(&[]),
                 is_test: is_test_path(&file.path),
+                secret_hits: &file.secret_hits,
             })
             .collect();
         analyze(&QualityInput {
@@ -586,6 +776,7 @@ pub fn build_snapshot(
         edges_indexed: edges.len() as u32,
         unresolved_imports: resolution.stats.unresolved as u32,
         external_imports: resolution.stats.external as u32,
+        reused_files,
         duration_ms: started.elapsed().as_millis() as u64,
     };
 
@@ -605,6 +796,7 @@ pub fn build_snapshot(
         },
         commits,
         in_memory_parse: parse_statuses,
+        reused_files,
         counters,
         languages,
         resolution: resolution.stats.clone(),
@@ -721,4 +913,45 @@ fn is_test_path(path: &str) -> bool {
 
 fn symbol_kind(kind: SymbolKind) -> &'static str {
     kind.as_str()
+}
+
+#[cfg(test)]
+mod watch_tests {
+    use super::*;
+    use codecursor_storage::types::IndexedFile;
+
+    fn file(path: &str, hash: &str) -> IndexedFile {
+        IndexedFile {
+            path: path.to_string(),
+            language: "rust".to_string(),
+            size_bytes: 1,
+            line_count: 1,
+            content_hash: hash.to_string(),
+            parse_status: "parsed".to_string(),
+            symbol_count: 0,
+            imported_count: 0,
+            dependent_count: 0,
+            cycle_member: false,
+        }
+    }
+
+    fn payload(files: Vec<IndexedFile>) -> IndexPayload {
+        IndexPayload {
+            files,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn fingerprint_detects_added_changed_and_removed_files() {
+        let before = payload(vec![file("a.rs", "h1"), file("b.rs", "h2")]);
+        let after = payload(vec![file("a.rs", "h1"), file("c.rs", "h4")]);
+        let before_map = file_fingerprint(&before);
+        let after_map = file_fingerprint(&after);
+        assert_eq!(before_map.get("a.rs"), Some(&"h1".to_string()));
+        assert!(after_map.contains_key("a.rs"));
+        assert!(after_map.contains_key("c.rs"));
+        assert!(!after_map.contains_key("b.rs"));
+        assert!(before_map != after_map);
+    }
 }

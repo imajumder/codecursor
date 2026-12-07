@@ -108,6 +108,7 @@ fn evaluates_every_rule_over_indexed_facts() {
             imports: &a_imports,
             exports: &a_exports,
             is_test: false,
+            secret_hits: &[],
         },
         FileFact {
             path: "src/b.ts",
@@ -118,6 +119,7 @@ fn evaluates_every_rule_over_indexed_facts() {
             imports: &[],
             exports: &b_exports,
             is_test: false,
+            secret_hits: &[],
         },
         FileFact {
             path: "src/c.ts",
@@ -128,6 +130,7 @@ fn evaluates_every_rule_over_indexed_facts() {
             imports: &[],
             exports: &[],
             is_test: false,
+            secret_hits: &[],
         },
     ];
 
@@ -209,6 +212,7 @@ fn respects_configured_thresholds() {
         imports: &[],
         exports: &exports,
         is_test: false,
+        secret_hits: &[],
     }];
     let report = analyze(&QualityInput {
         files,
@@ -229,6 +233,41 @@ fn respects_configured_thresholds() {
         .findings
         .iter()
         .any(|finding| finding.rule_id == "parse-error"));
+}
+
+#[test]
+fn reports_secret_hits_without_the_value() {
+    let graph = DependencyGraph::build(&[], &[]);
+    let hits = vec![codecursor_scanner::SecretMatch {
+        kind: "hardcoded credential".to_string(),
+        line: 4,
+    }];
+    let files = vec![FileFact {
+        path: "src/config.ts",
+        language: Language::TypeScript,
+        line_count: 6,
+        parse_status: ParseStatus::Ok,
+        symbols: &[],
+        imports: &[],
+        exports: &[],
+        is_test: false,
+        secret_hits: &hits,
+    }];
+    let report = analyze(&QualityInput {
+        files,
+        graph: &graph,
+        imports: &[],
+        hot_files: &[],
+        settings: &QualitySettings::default(),
+    });
+    let finding = report
+        .findings
+        .iter()
+        .find(|finding| finding.rule_id == "secret-exposure")
+        .expect("secret finding");
+    assert_eq!(finding.line, 4);
+    assert!(finding.message.contains("hardcoded credential"));
+    assert!(RULES.iter().any(|rule| rule.id == "secret-exposure"));
 }
 
 fn summary(errors: u32, warnings: u32, infos: u32) -> QualitySummary {

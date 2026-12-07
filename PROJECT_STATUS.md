@@ -1,123 +1,113 @@
 # Project Status
 
-Last verified: this working tree, Windows x64, Rust 1.100.1 (MSVC), Node 24, cargo built with `--offline`.
+Last verified: this working tree (0.4.0), 2026-12-07, Windows x64, Rust 1.100.1 (MSVC), Node 24, cargo built with
+`--offline`. Every statement below was checked by running a command in this workspace unless it is listed under "not
+verified".
 
-Every statement below was checked by running a command in this workspace. Where something could not be verified, it
-says so.
+In this sandbox the system temp directory is not writable by child processes, so the test and frontend commands were
+run with `TEMP`/`TMP` pointing at a folder inside the workspace. That is an environment restriction, not a project
+setting.
 
 ## Published repository
 
 | Item | Value |
 | --- | --- |
 | Repository | <https://github.com/imajumder/repothink> (public), branch `main`; the remote still carries the old name, the project is CodeCursor |
-| Push transport | HTTPS with the stored Git Credential Manager; there is no SSH key on this machine |
-| Line endings | `.gitattributes` stores text with LF (Windows scripts and installer markup with CRLF); a CRLF checkout made `cargo fmt --check` disagree with the runner on the first CI run |
-| Releases | <https://github.com/imajumder/repothink/releases/tag/v0.2.0> (current) and `v0.1.0`, each publishing the installer and its checksum, built by the `Release` workflow on `windows-latest` |
-| Version | `v0.2.0`, tag on `7407938` |
+| Line endings | `.gitattributes` stores text with LF (Windows scripts and installer markup with CRLF) |
+| Tags in this checkout | `v0.1.0`, `v0.2.0` |
+| Version | `0.4.0` in the working tree (unreleased); the latest tag in this clone is `v0.2.0` |
+
+An earlier revision of this document claimed a `v0.3.0` release. No such tag exists in this checkout, so the claim
+is not repeated; the 0.3.0 features (time-lapse, removal simulation) are present in the working tree and covered by
+the tests below.
 
 ## Verified build and test results
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Workspace tests | `cargo test --workspace --offline` | **133 passed, 0 failed** |
-| Desktop shell | `cargo build --offline` in `src-tauri` | success |
-| Desktop release | `cargo build --offline --release --features custom-protocol` in `src-tauri` | success, `codecursor-desktop.exe` 11 828 224 bytes |
+| Workspace tests | `cargo test --workspace --offline` | **167 passed, 0 failed** (38 binaries) |
+| Desktop shell | `cargo check --offline` in `src-tauri` | success |
+| Desktop release | `cargo build --offline --release --features custom-protocol` in `src-tauri` | success |
 | Frontend type check | `npm run typecheck` in `ui` | success |
-| Frontend bundle | `npm run build` in `ui` | success: entry 85.5 kB (23.0 kB gzip), CSS 26.7 kB, react 157.6 kB, vendor 42.6 kB, graph 379.1 kB, charts 1.04 MB, monaco 2.76 MB plus its 230.6 kB worker |
-| Command contract | `node ui/scripts/check-contract.mjs` | 17 commands, 17 invocations, 17 return types, no drift |
-| Installer | `powershell -File scripts/build-release.ps1` (NSIS 3.13) | success, `dist/CodeCursor-Setup-x64.exe` 3 509 185 bytes, SHA-256 `AF56CE7117405014E61C1BD93CC8E5549A547E32DEFD57CAFB6B3189269508EE` |
+| Frontend bundle | `npm run build` in `ui` | success: entry 166.54 kB (44.63 kB gzip), CSS 28.20 kB, react 160.38 kB, vendor 42.55 kB, graph 379.06 kB, charts 1 040.15 kB, monaco 2 760.11 kB plus its 230.61 kB worker |
+| Command contract | `node ui/scripts/check-contract.mjs` | 35 commands, 35 invocations, 35 return types, no drift |
+| Interface resources | `node ui/scripts/check-i18n.mjs` | 434 English keys, 434 Hindi keys; every statically referenced key exists |
 | Formatting | `cargo fmt --all --check` | clean |
 | Lints | `cargo clippy --offline --workspace --all-targets` | clean, no warnings |
-| Silent install | copy the setup outside the project, `CodeCursor-Setup-x64.exe /S` | exit code 0, `%LOCALAPPDATA%\Programs\CodeCursor\codecursor-desktop.exe` present |
-| Installed application | start the installed executable | log reads `frontend: dev=false embedded=true`, the window draws the indexed repository, and the ten views were clicked through by screenshot |
-| Upgrade from CodeAtlas 0.1.0 | place `%APPDATA%\dev.codeatlas.desktop\codeatlas.db`, start 0.2.0 | log reads `database: adopted C:\Users\…\dev.codeatlas.desktop/codeatlas.db`; the new `codecursor.db` is a byte-identical copy (991 232 bytes) and the graph renders the previously indexed repository without re-indexing |
-| UI against a real repository | index `clipforge` (183 files, 32 877 lines), screenshot every view in both themes | Overview, Architecture (all three layouts), Quality, Impact, Explorer, Search, Git, Assistant, Documentation and Settings render real values; health score 74 / grade C |
-| GitHub Actions CI | push `7407938` and the follow-up documentation commit `24d6c00` to `main` | the badge for `main` reports success; workflow `CI` ran: Rust format, clippy with `-D warnings` and the 133 tests; frontend `npm ci`, contract, type check and bundle; desktop shell clippy and release build |
-| GitHub release | push tag `v0.2.0` | workflow `Release` published `v0.2.0` with `CodeCursor-Setup-x64.exe` (3 509 886 bytes, SHA-256 `C4DAE08087C88FE4E3A959F1DAF69AACA4CC707BF110046BDC990F9E46A48813`, equal to the digest GitHub reports for the asset) and `SHA256SUMS.txt`. The locally built installer differs in hash (`AF56CE71…`) because the toolchain in this sandbox is not the runner image |
+| Version consistency | `node scripts/sync-version.mjs` | `0.4.0` everywhere (Cargo, Tauri, UI, NSIS, install.ps1) |
+| Installer build | `makensis scripts\installer.nsi` | success: `dist/CodeCursor-Setup-x64.exe` 3 749 181 bytes, SHA-256 `AF342FFCC346B5CC061E9CD8E79DE36135DF226F2B0F00D7189810A4ED7EB50E`, `dist/SHA256SUMS.txt` rewritten |
 
-### Test counts per crate
+### Test coverage added in 0.4.0
 
-| Crate | Unit | Integration | Total |
-| --- | --- | --- | --- |
-| `codecursor-sqlite` | - | 5 (`sqlite_smoke.rs`) | 5 |
-| `codecursor-scanner` | 5 | 8 (`scan.rs`) | 13 |
-| `codecursor-language` | 30 | - | 30 |
-| `codecursor-resolver` | 27 | 1 (`resolve.rs`) | 28 |
-| `codecursor-graph` | 5 | 7 (`graph.rs`) | 12 |
-| `codecursor-storage` | 3 | 7 (`storage.rs`) | 10 |
-| `codecursor-gitintel` | 3 | 2 (`history.rs`) | 5 |
-| `codecursor-quality` | - | 7 (`rules.rs`) | 7 |
-| `codecursor-indexer` | - | 4 (`pipeline.rs`) | 4 |
-| `codecursor-search` | - | 4 (`query.rs`) | 4 |
-| `codecursor-ai` | 7 | 4 (`providers.rs`) | 11 |
-| `codecursor-app` | - | 4 (`service.rs`) | 4 |
-
-## Feature status
-
-| Area | Status | Evidence |
-| --- | --- | --- |
-| Repository scanning, excludes, gitignore, hashing, line counts | Done | scanner tests, CLI index report |
-| Structural parsing, 15 languages, parse status and diagnostics | Done | 30 language tests |
-| Import resolution with five statuses and provenance | Done | 28 resolver tests |
-| Dependency graph, cycles, hubs, entry points, impact | Done | 12 graph tests |
-| SQLite persistence, schema v1, FTS5 search index | Done | 15 sqlite/storage tests |
-| Search with filters and ranking | Done | 4 search tests |
-| Git intelligence (commits, churn, hotspots, co-change, authors) | Done | 5 gitintel tests, CLI git output |
-| Quality rules (11) and density health score | Done | 7 quality tests, CLI quality output, on-screen score for `clipforge` |
-| Indexing pipeline with runs, cancellation and reports | Done | 4 pipeline tests, CLI |
-| Assistant grounding, offline fallback, provider transport | Done for plain HTTP providers | 11 ai tests including a loopback HTTP server test |
-| Shared service layer (desktop, CLI, tests) | Done | 4 app service tests |
-| CLI: index, overview, architecture, search, file, impact, quality, git, ask, repos, rules, version | Done | smoke run on this repository |
-| Desktop shell with 17 commands and per-command database access | Done | release build, installed run |
-| React UI: ten views, collapsible sidebar, dark and light themes, command palette, real data only | Done | typecheck, bundle, clicked-through screenshots |
-| Architecture view: three layouts, degree-mapped nodes, cycle rings, neighbourhood focus, in-place inspector | Done | screenshots of Nerve, Rings and Flow on `clipforge`; double-click opens the Explorer |
-| Upgrade path from CodeAtlas | Done | legacy database adopted on first start of the installed 0.2.0 |
-| NSIS installer, icons, checksums | Done | `dist/CodeCursor-Setup-x64.exe` installed silently (`/S`, exit 0), the installed executable rendered the interface, `uninstall.exe /S` removed the executable and the `HKCU` uninstall key (the startup log stays in the folder), and a reinstall put it back |
+The suite grew from 142 to 167 tests. The new ones cover: parse-cache reuse and eviction, the schema 3 upgrade
+(including a write after the upgrade), secret detection and redaction, git branch/author/date filters, bulk removal
+and rename proposals, ownership shares and bus factor, commit-to-commit graph diffs, check baselines and drift,
+workspace and per-repository settings, the language filter of a run, watchlist crossings, read-only SQL rejection,
+and every export format.
 
 ## Not verified in this environment
 
 | Item | Why | What exists instead |
 | --- | --- | --- |
-| Renaming the GitHub repository to `codecursor` | No `gh` CLI and no authenticated REST access on this machine, and the repository settings are not reachable anonymously | The code, product name, installer and database are renamed; renaming the repository is a settings action for its owner, after which `git remote set-url origin https://github.com/imajumder/codecursor.git` follows |
-| Playwright end-to-end tests | The npm registry is unreachable, so `@playwright/test` and browsers cannot be installed | `ui/scripts/check-contract.mjs` verifies the frontend/backend command contract; the remaining UI verification is the type check, the bundle and screenshot sessions |
-| Vitest + Testing Library unit tests | Same reason (`vitest`, `jsdom` and `@testing-library/*` are not in the npm cache) | The Node contract check plus Rust integration tests that cover every data shape the UI renders |
-| Reading Actions job logs from this machine | The unauthenticated GitHub API allows 60 requests per hour | Run results are read from the `CI` workflow badge and the published release assets (`releases.atom`, `/releases/expanded_assets/<tag>`) |
+| Installing and running the setup | The installer was built but not executed in this session | The NSIS script and the silent-install path are unchanged from the previously verified release; the new artifact is in `dist/` with its checksum |
+| Clicking through the new screens | No interactive desktop window in this session | Type check, production bundle, command contract and Rust service tests cover the data and the shapes |
+| Playwright end-to-end tests | The npm registry is unreachable, so `@playwright/test` and browsers cannot be installed | `ui/scripts/check-contract.mjs` plus the type check and the bundle |
+| Reading Actions logs or publishing a release | No authenticated GitHub access in this session | The `CI` and `Release` workflows are checked in |
 | HTTPS model providers | No TLS implementation is linked | HTTPS base URLs fail with an explicit `TlsUnsupported` error; local HTTP runtimes work |
 | Code signing | No certificate available | `dist/SHA256SUMS.txt` publishes the checksum for verification |
 
-## Documented substitutions
+## Feature status
 
-| Planned dependency | Used instead | Consequence |
+| Area | Status | Evidence |
 | --- | --- | --- |
-| `rusqlite` with bundled SQLite | FFI to `winsqlite3.dll` with transactions, prepared statements and FTS5 | The SQLite version follows Windows; FTS5 is available on supported builds |
-| Tree-sitter grammars | Hand written structural analysers | Fewer grammar constructs recognised; unknown syntax yields `partial` or `syntax errors` with diagnostics instead of wrong facts |
-| `notify` watcher | No watcher; the index is refreshed by running an index | No live updates while the app is open |
-| `ignore` + `globset` | Own gitignore matcher | Nested `.gitignore` files and negation are supported; exotic patterns may differ from git |
-| `git2` | Git CLI with fixed argument vectors | Requires `git` on `PATH`; read-only commands only |
-| `reqwest` | Small HTTP/1.1 client | No TLS, no proxy support, no streaming |
-| `cytoscape-elk` for the layered graph layout | Built-in `breadthfirst` layout from Cytoscape core | The graph chunk drops from 1.8 MB to 379 kB and the layout always fits the canvas; the layered pictures are less optimised for long edges |
+| Repository scanning, excludes, gitignore, hashing, line counts | Done | scanner tests |
+| Secrets scanning without storing values | Done | scanner unit tests, quality rule test |
+| Structural parsing, 15 classified languages, parse status and diagnostics | Done | 30 language tests |
+| Import resolution with five statuses and provenance | Done | 28 resolver tests |
+| Dependency graph, cycles, hubs, entry points, impact | Done | 12 graph tests |
+| SQLite persistence, schema v3 with in-place migration, FTS5 search | Done | 12 storage tests including the v1 upgrade |
+| Incremental parsing with a content-hash cache | Done | indexer pipeline test: unchanged files reused, changed file re-parsed, deleted file evicted |
+| Watch loop (polling) and desktop auto-refresh | Done | watch fingerprint unit test; the UI toggle is covered by type check and bundle |
+| Git ref filtering (branch, author, dates) | Done | 3 gitintel integration tests against a real repository |
+| Git intelligence (commits, churn, hotspots, co-change, authors) | Done | gitintel tests, CLI output |
+| Commit-to-commit diff (files, imports, edges) | Done | app service test with two real commits |
+| Dependency time-lapse | Done | 2 history unit tests, a service test over real commits, storage tests |
+| Removal simulation (single and bulk) and rename simulation | Done | 3 app service tests |
+| Ownership and bus factor | Done | app service test plus a unit test |
+| Quality rules (12) and density health score | Done | 8 quality tests, CLI quality output |
+| Quality gate (`check`) with baselines and drift | Done | app service test: pass, new findings, resolved findings, minimum score |
+| Workspaces and per-repository settings | Done | app service tests including the language filter |
+| Read-only SQL | Done | 6 sqlite tests, app service test |
+| Exports (JSON, CSV, Markdown) | Done | app tests and unit tests for CSV/Markdown escaping |
+| Watchlist alerts | Done | crossing unit tests and an app service test |
+| i18n (English and Hindi resources) | Done for the migrated interface | `check-i18n.mjs`, type check and bundle |
+| Assistant grounding, offline fallback, provider transport | Done for plain HTTP providers | 11 ai tests including a loopback HTTP server test |
+| Shared service layer (desktop, CLI, tests) | Done | 26 app tests |
+| CLI: index, overview, architecture, search, file, impact, remove-sim, rename-sim, commit-diff, ownership, history, history-build, quality, check, sql, export, git, ask, repos, rules, workspaces, version | Done | smoke run on this repository |
+| Desktop shell with 35 commands | Done | `cargo check` and a release build in `src-tauri`; contract check |
+| React UI: twelve views, ownership screen, workspaces, SQL console, watchlist, exports, dark and light themes, command palette | Done | typecheck, bundle and contract check |
 
 ## Known defects / open work
 
-1. No incremental indexing: a run re-indexes the whole repository. Fix: reuse unchanged files by hash.
-2. Git history is read for the default branch only; there is no branch or author filtering in the UI yet.
-3. The monaco chunk carries every basic language definition (2.76 MB). Fix: import only the languages the scanner
-   can classify.
-4. Synthetic input does not reach the sidebar footer buttons on this machine (see below), so the theme toggle was
-   verified through Settings: click injection at the bottom edge of the window is unreliable, not the buttons.
+1. No native file system watcher: the index is refreshed by polling (`--watch`, desktop auto-refresh), as documented.
+2. Git filters reindex the repository; the stored commit rows are not filtered in place.
+3. The monaco chunk carries every basic language definition (2.76 MB). Fix: import only the languages the scanner can classify.
+4. Rust imports of other workspace crates are classified as external packages, so cross-crate dependency edges are missing from the graph.
+5. i18n covers the interface chrome and the migrated screens; the documentation content of the Docs screen and a few long hint paragraphs stay English.
+6. Release artifacts (installer, checksums) must be rebuilt at release time; the version strings are now synchronised by `scripts/sync-version.mjs`.
 
 ## Reproducing the checks
 
 ```powershell
+# In this sandbox only: point TEMP inside the workspace first.
+$env:TEMP = "$PWD\.tmp-test"; $env:TMP = $env:TEMP
+
 cargo test --workspace --offline
 cargo fmt --all --check
 cargo clippy --offline --workspace --all-targets
-cd ui; npm run typecheck; npm run build; node scripts/check-contract.mjs; cd ..
+cd ui; npm run typecheck; npm run build; node scripts/check-contract.mjs; node scripts/check-i18n.mjs; cd ..
+node scripts/sync-version.mjs
 cargo run --offline -p codecursor-cli -- index .
-cargo run --offline -p codecursor-cli -- overview .
-cargo run --offline -p codecursor-cli -- quality . --limit 10
-powershell -File scripts/build-release.ps1
+cargo run --offline -p codecursor-cli -- check . --min-score 60
+cargo run --offline -p codecursor-cli -- ownership . --limit 10
 ```
-
-The last command rebuilds the frontend, the release binary and `dist/CodeCursor-Setup-x64.exe` and rewrites
-`dist/SHA256SUMS.txt`.

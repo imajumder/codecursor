@@ -57,6 +57,7 @@ extern "C" {
     pub fn sqlite3_clear_bindings(stmt: *mut c_void) -> c_int;
     pub fn sqlite3_changes(db: *mut c_void) -> c_int;
     pub fn sqlite3_last_insert_rowid(db: *mut c_void) -> i64;
+    pub fn sqlite3_stmt_readonly(stmt: *mut c_void) -> c_int;
     pub fn sqlite3_column_count(stmt: *mut c_void) -> c_int;
     pub fn sqlite3_column_type(stmt: *mut c_void, index: c_int) -> c_int;
     pub fn sqlite3_column_int64(stmt: *mut c_void, index: c_int) -> i64;

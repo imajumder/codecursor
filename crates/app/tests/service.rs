@@ -136,7 +136,7 @@ fn exposes_search_quality_and_git() {
     assert_eq!(suggestions, vec!["lonely".to_string()]);
 
     let quality = service.quality(repository_id).expect("quality");
-    assert_eq!(quality.rules.len(), 11);
+    assert_eq!(quality.rules.len(), 12);
     assert!(quality
         .findings
         .iter()
@@ -208,4 +208,426 @@ fn resolves_repositories_and_reports_empty_indexes() {
 
     service.remove_repository(record.id).expect("removed");
     assert!(service.repositories().expect("list").is_empty());
+}
+fn commit(root: &Path, message: &str) {
+    git(root, &["add", "-A"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Ada Lovelace",
+            "-c",
+            "user.email=ada@example.com",
+            "commit",
+            "-q",
+            "-m",
+            message,
+        ],
+    );
+}
+
+fn history_fixture() -> TempDir {
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path();
+    write(
+        root,
+        "src/a.ts",
+        "import { b } from \"./b\";\nexport function a() {\n  return b();\n}\n",
+    );
+    write(root, "src/b.ts", "export function b() {\n  return 1;\n}\n");
+    write(root, "src/c.ts", "export function c() {\n  return 2;\n}\n");
+    git(root, &["init", "-q", "-b", "main"]);
+    commit(root, "Initial commit");
+    write(
+        root,
+        "src/a.ts",
+        "import { b } from \"./b\";\nimport { c } from \"./c\";\nexport function a() {\n  return b() + c();\n}\n",
+    );
+    commit(root, "Use c");
+    std::fs::remove_file(root.join("src/b.ts")).expect("removed");
+    commit(root, "Drop b");
+    temp
+}
+
+#[test]
+fn simulates_removal_of_a_depended_on_file() {
+    let (_temp, service, repository_id) = indexed();
+    let simulation = service
+        .simulate_removal(repository_id, "src/b.ts")
+        .expect("simulated");
+    assert_eq!(simulation.direct_dependents, vec!["src/a.ts".to_string()]);
+    assert_eq!(simulation.broken_edges, 1);
+    assert_eq!(simulation.cycles_affected, 1);
+    assert_eq!(simulation.orphaned, vec!["src/a.ts".to_string()]);
+    assert!(simulation.remaining_nodes >= 2);
+}
+
+#[test]
+fn refuses_to_simulate_an_unknown_file() {
+    let (_temp, service, repository_id) = indexed();
+    assert!(service
+        .simulate_removal(repository_id, "src/missing.ts")
+        .is_err());
+}
+
+#[test]
+fn builds_a_time_lapse_from_real_commits() {
+    let temp = history_fixture();
+    let service = AppService::in_memory().expect("service");
+    let record = service.add_repository(temp.path()).expect("register");
+    let view = service
+        .build_history(record.id, &CancellationToken::new(), |_| {})
+        .expect("history built");
+
+    assert_eq!(view.frames.len(), 3, "one frame per commit");
+    assert!(view.availability.available);
+    assert_eq!(view.availability.commits, 3);
+    assert_eq!(view.frames[0].ordinal, 0);
+    assert_eq!(view.frames[2].ordinal, 2);
+    assert!(
+        view.frames[0].nodes.iter().any(|path| path == "src/b.ts"),
+        "the oldest frame still has b.ts"
+    );
+    assert!(
+        !view.frames[2].nodes.iter().any(|path| path == "src/b.ts"),
+        "the newest frame dropped b.ts"
+    );
+    assert_eq!(view.frames[1].edge_count, 2, "a imports b and c");
+    assert_eq!(view.frames[2].edge_count, 1, "a imports c only");
+
+    let stored = service.history(record.id).expect("stored history");
+    assert_eq!(stored.frames.len(), 3);
+    assert!(stored.skipped.is_empty());
+}
+
+#[test]
+fn history_without_commits_explains_itself() {
+    let temp = TempDir::new().expect("temp dir");
+    std::fs::create_dir_all(temp.path().join("src")).expect("directory");
+    write(temp.path(), "src/main.ts", "export const answer = 42;\n");
+    let service = AppService::in_memory().expect("service");
+    let record = service.add_repository(temp.path()).expect("register");
+    let view = service
+        .build_history(record.id, &CancellationToken::new(), |_| {})
+        .expect("history built");
+    assert!(view.frames.is_empty());
+    assert!(!view.availability.available);
+    assert!(view.availability.reason.is_some());
+}
+
+#[test]
+fn simulates_bulk_removal_and_rename() {
+    let (_temp, service, repository_id) = indexed();
+
+    let bulk = service
+        .simulate_removal_many(
+            repository_id,
+            &["src/b.ts".to_string(), "src/orphan.ts".to_string()],
+        )
+        .expect("bulk simulation");
+    assert_eq!(bulk.removed.len(), 2);
+    assert!(bulk
+        .broken_edges
+        .iter()
+        .any(|edge| edge.from == "src/a.ts" && edge.to == "src/b.ts"));
+    assert!(
+        bulk.orphaned.contains(&"src/a.ts".to_string()),
+        "a.ts would lose its only provider: {:?}",
+        bulk.orphaned
+    );
+    assert!(service
+        .simulate_removal_many(repository_id, &["src/missing.ts".to_string()])
+        .is_err());
+
+    let rename = service
+        .simulate_rename(repository_id, "src/b.ts", "src/lib/c.ts")
+        .expect("rename simulation");
+    assert_eq!(rename.broken_if_unchanged, 1);
+    let reference = rename
+        .references
+        .iter()
+        .find(|reference| reference.importer == "src/a.ts")
+        .expect("a.ts imports b.ts");
+    assert_eq!(reference.specifier, "./b");
+    assert_eq!(reference.proposed_specifier.as_deref(), Some("./lib/c"));
+    assert!(service
+        .simulate_rename(repository_id, "src/missing.ts", "src/x.ts")
+        .is_err());
+    assert!(
+        service
+            .simulate_rename(repository_id, "src/b.ts", "src/a.ts")
+            .is_err(),
+        "the target already exists"
+    );
+}
+
+#[test]
+fn ownership_reports_shares_and_bus_factor() {
+    let (_temp, service, repository_id) = indexed();
+    let view = service.ownership(repository_id, 100).expect("ownership");
+    assert_eq!(view.contributors, 1);
+    assert_eq!(view.bus_factor, 1);
+    let file = view
+        .files
+        .iter()
+        .find(|file| file.path == "src/a.ts")
+        .expect("a.ts owned");
+    assert_eq!(file.bus_factor, 1);
+    assert_eq!(file.top_share, 1.0);
+    assert_eq!(file.top_author.as_deref(), Some("Ada Lovelace"));
+}
+
+#[test]
+fn check_compares_against_a_baseline() {
+    use codecursor_app::check::CheckPolicy;
+
+    let (_temp, service, repository_id) = indexed();
+    let baseline = service
+        .create_check_baseline(repository_id)
+        .expect("baseline");
+    assert!(service
+        .stored_check_baseline(repository_id)
+        .expect("stored")
+        .is_some());
+
+    let report = service
+        .check(repository_id, Some(&baseline), &CheckPolicy::default())
+        .expect("check");
+    assert!(report.passed);
+    assert_eq!(report.new_findings.len(), 0);
+    assert_eq!(report.score_delta, 0);
+
+    // A baseline without the current findings sees all of them as new.
+    let mut thin = baseline.clone();
+    thin.fingerprints.clear();
+    let report = service
+        .check(repository_id, Some(&thin), &CheckPolicy::default())
+        .expect("check");
+    assert!(!report.passed);
+    assert!(!report.new_findings.is_empty());
+    assert!(!report.reasons.is_empty());
+
+    // An extra baseline finding is resolved, which is good news.
+    let mut stale = baseline.clone();
+    stale.fingerprints.push("0000".to_string());
+    let report = service
+        .check(repository_id, Some(&stale), &CheckPolicy::default())
+        .expect("check");
+    assert!(report.passed);
+    assert_eq!(report.resolved_findings, 1);
+
+    // The minimum score is a hard policy even without a baseline.
+    let strict = CheckPolicy {
+        min_score: Some(101),
+        ..CheckPolicy::default()
+    };
+    assert!(
+        !service
+            .check(repository_id, None, &strict)
+            .expect("check")
+            .passed
+    );
+}
+
+#[test]
+fn exports_reports_in_three_formats() {
+    use codecursor_app::export::{ExportFormat, ExportKind};
+
+    let (_temp, service, repository_id) = indexed();
+    let json = service
+        .export_report(repository_id, ExportKind::Snapshot, ExportFormat::Json)
+        .expect("snapshot json");
+    let value: serde_json::Value = serde_json::from_str(&json).expect("valid json");
+    assert!(value["files"].as_array().expect("files").len() >= 4);
+    assert!(value["counts"]["edges"].is_number());
+
+    let csv = service
+        .export_report(repository_id, ExportKind::Snapshot, ExportFormat::Csv)
+        .expect("snapshot csv");
+    assert!(csv.starts_with("path,language,"));
+    assert!(csv.contains("src/a.ts"));
+
+    let findings = service
+        .export_report(repository_id, ExportKind::Findings, ExportFormat::Markdown)
+        .expect("findings markdown");
+    assert!(findings.contains("# Quality findings"));
+    assert!(findings.contains("| Severity | Rule | Path | Line | Message |"));
+}
+
+#[test]
+fn diffs_two_commits_including_the_graph() {
+    let temp = history_fixture();
+    let service = AppService::in_memory().expect("service");
+    let record = service.add_repository(temp.path()).expect("register");
+    let options = IndexOptions {
+        git_max_commits: 10,
+        ..IndexOptions::default()
+    };
+    service
+        .index(temp.path(), &options, &CancellationToken::new(), |_| {})
+        .expect("indexed");
+
+    let diff = service
+        .commit_diff(record.id, "HEAD~2", "HEAD", true)
+        .expect("commit diff");
+    assert!(diff
+        .files
+        .iter()
+        .any(|file| file.path == "src/b.ts" && file.change_type == "deleted"));
+    let graph = diff.graph.expect("graph delta");
+    assert!(
+        graph
+            .imports_removed
+            .iter()
+            .any(|import| import.specifier == "./b"),
+        "the resolved import of b.ts is gone: {:?}",
+        graph.imports_removed
+    );
+    assert!(
+        graph
+            .edges_removed
+            .iter()
+            .any(|edge| edge.target == "src/b.ts"),
+        "the edge to b.ts is gone: {:?}",
+        graph.edges_removed
+    );
+    assert!(service
+        .commit_diff(record.id, "not-a-revision", "HEAD", false)
+        .is_err());
+}
+
+#[test]
+fn stores_workspace_groups_and_repository_settings() {
+    let (_temp, service, repository_id) = indexed();
+
+    let workspace = service
+        .create_workspace("core", "the core crates")
+        .expect("workspace");
+    service
+        .assign_repository(workspace.id, repository_id)
+        .expect("assigned");
+    let list = service.workspaces().expect("list");
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].repository_ids, vec![repository_id]);
+    service
+        .unassign_repository(workspace.id, repository_id)
+        .expect("unassigned");
+    assert!(service.workspaces().expect("list")[0]
+        .repository_ids
+        .is_empty());
+    service.remove_workspace(workspace.id).expect("removed");
+    assert!(service.workspaces().expect("list").is_empty());
+
+    let defaults = service
+        .repository_settings(repository_id)
+        .expect("settings");
+    assert!(defaults.included_languages.is_empty());
+    let mut changed = defaults.clone();
+    changed.included_languages = vec!["typescript".to_string()];
+    changed.quality.large_file_lines = 3;
+    changed.health_threshold = Some(70);
+    service
+        .save_repository_settings(repository_id, &changed)
+        .expect("saved");
+    let stored = service.repository_settings(repository_id).expect("read");
+    assert_eq!(stored.quality.large_file_lines, 3);
+    assert_eq!(stored.health_threshold, Some(70));
+    assert_eq!(stored.included_languages, vec!["typescript".to_string()]);
+}
+
+#[test]
+fn repository_settings_shape_the_next_index_run() {
+    let temp = fixture();
+    let service = AppService::in_memory().expect("service");
+    let record = service.add_repository(temp.path()).expect("register");
+    let mut settings = service.repository_settings(record.id).expect("settings");
+    settings.included_languages = vec!["markdown".to_string()];
+    service
+        .save_repository_settings(record.id, &settings)
+        .expect("saved");
+
+    let mut options = IndexOptions {
+        git_max_commits: 5,
+        ..IndexOptions::default()
+    };
+    service
+        .apply_repository_settings(record.id, &mut options)
+        .expect("applied");
+    let report = service
+        .index(temp.path(), &options, &CancellationToken::new(), |_| {})
+        .expect("indexed");
+    assert_eq!(
+        report.counters.files_indexed, 1,
+        "only the Markdown file survives the language filter"
+    );
+}
+
+#[test]
+fn watchlist_alerts_fire_once_on_a_crossing() {
+    use codecursor_app::alerts::WatchlistInput;
+
+    let (_temp, service, repository_id) = indexed();
+    service
+        .save_watchlist(
+            repository_id,
+            &[WatchlistInput {
+                path: "src/a.ts".to_string(),
+                metric: "lines".to_string(),
+                threshold: 100,
+            }],
+        )
+        .expect("saved");
+    let first = service.alerts(repository_id).expect("alerts");
+    assert!(first.alerts.is_empty());
+    assert_eq!(first.watchlist.len(), 1);
+
+    // Pretend the metric was below the threshold last time; the current value
+    // (4 lines) is above it now, so the crossing fires exactly once.
+    let entry = &service
+        .database()
+        .watchlist(repository_id)
+        .expect("watchlist")[0];
+    service
+        .database()
+        .save_watchlist_state(entry.id, 1, false)
+        .expect("state");
+    service
+        .save_watchlist(
+            repository_id,
+            &[WatchlistInput {
+                path: "src/a.ts".to_string(),
+                metric: "lines".to_string(),
+                threshold: 2,
+            }],
+        )
+        .expect("saved");
+    let second = service.alerts(repository_id).expect("alerts");
+    assert_eq!(second.alerts.len(), 1);
+    assert!(second.alerts[0].message.contains("lines"));
+    let third = service.alerts(repository_id).expect("alerts");
+    assert!(
+        third.alerts.is_empty(),
+        "the crossing is only reported once"
+    );
+}
+
+#[test]
+fn runs_read_only_sql_and_rejects_writes() {
+    let (_temp, service, repository_id) = indexed();
+    let result = service
+        .run_readonly_sql("SELECT path FROM files ORDER BY path LIMIT 2", 10)
+        .expect("query");
+    assert_eq!(result.columns, vec!["path".to_string()]);
+    assert_eq!(result.rows.len(), 2);
+    assert!(!result.truncated);
+
+    assert!(service.run_readonly_sql("DELETE FROM files", 10).is_err());
+    assert!(service
+        .run_readonly_sql("SELECT 1; DROP TABLE files", 10)
+        .is_err());
+    assert_eq!(
+        service.counts(repository_id).expect("counts").files,
+        4,
+        "nothing was deleted"
+    );
 }

@@ -12,7 +12,7 @@ param(
 $ErrorActionPreference = "Stop"
 $appName = "CodeCursor"
 $appExe = "codecursor-desktop.exe"
-$appVersion = "0.1.0"
+$appVersion = "0.4.0"
 $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CodeCursor"
 $startMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\CodeCursor"
 $desktopLink = Join-Path ([Environment]::GetFolderPath("Desktop")) "CodeCursor.lnk"

@@ -1,6 +1,8 @@
+use codecursor_sqlite::connection::set_user_version;
 use codecursor_storage::types::{
-    CoChange, FileFilter, FileSort, IndexPayload, IndexedCommit, IndexedCommitFile, IndexedEdge,
-    IndexedFile, IndexedFinding, IndexedImport, IndexedSymbol, SearchRow,
+    CoChange, FileFilter, FileSort, HistoryFrame, HistorySkip, IndexPayload, IndexedCommit,
+    IndexedCommitFile, IndexedEdge, IndexedFile, IndexedFinding, IndexedImport, IndexedSymbol,
+    SearchRow,
 };
 use codecursor_storage::{schema, Database};
 
@@ -361,10 +363,11 @@ fn persists_settings_and_runs() {
         edges_indexed: 1,
         unresolved_imports: 0,
         external_imports: 1,
+        reused_files: 2,
         duration_ms: 42,
     };
     database
-        .finish_run(run_id, "success", &counters, None)
+        .finish_run(run_id, "success", &counters, None, None)
         .expect("run finished");
     let latest = database
         .latest_run(repository_id)
@@ -388,4 +391,169 @@ fn cascade_deletes_indexed_data() {
         .expect("stored");
     database.remove_repository(repository_id).expect("removed");
     assert_eq!(database.counts(repository_id).expect("counts").files, 0);
+}
+
+#[test]
+fn upgrades_a_version_one_database_in_place() {
+    let database = Database::open_in_memory().expect("database");
+    // Pretend the file was written by 0.2.0: none of the later tables or columns.
+    database
+        .connection()
+        .execute_batch(
+            "DROP TABLE watchlist_state;
+             DROP TABLE watchlist;
+             DROP TABLE check_baselines;
+             DROP TABLE parse_cache;
+             DROP TABLE repository_settings;
+             DROP TABLE workspace_repositories;
+             DROP TABLE workspaces;
+             DROP TABLE history_meta;
+             DROP TABLE history_frames;
+             ALTER TABLE index_runs DROP COLUMN health_score;
+             ALTER TABLE index_runs DROP COLUMN reused_files;",
+        )
+        .expect("later schema dropped");
+    set_user_version(database.connection(), 1).expect("downgraded to version 1");
+    assert_eq!(
+        database.migrate().expect("upgraded"),
+        schema::SCHEMA_VERSION,
+        "opening an older file must migrate it"
+    );
+    let repository = database
+        .upsert_repository("C:/projects/demo", "demo")
+        .expect("repository");
+    assert!(database
+        .history(repository.id)
+        .expect("history readable")
+        .is_empty());
+    assert!(database
+        .workspaces()
+        .expect("workspaces readable")
+        .is_empty());
+    assert!(database
+        .watchlist(repository.id)
+        .expect("watchlist readable")
+        .is_empty());
+    assert!(database
+        .repository_settings_json(repository.id)
+        .expect("settings readable")
+        .is_none());
+}
+
+#[test]
+fn an_upgraded_database_accepts_new_writes() {
+    let directory = std::env::temp_dir().join(format!("codecursor-upgrade-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).expect("directory");
+    let path = directory.join("upgraded.db");
+
+    {
+        let database = Database::open(&path).expect("database");
+        database
+            .connection()
+            .execute_batch(
+                "DROP TABLE watchlist_state;
+                 DROP TABLE watchlist;
+                 DROP TABLE check_baselines;
+                 DROP TABLE parse_cache;
+                 DROP TABLE repository_settings;
+                 DROP TABLE workspace_repositories;
+                 DROP TABLE workspaces;
+                 DROP TABLE history_meta;
+                 DROP TABLE history_frames;
+                 ALTER TABLE index_runs DROP COLUMN health_score;
+                 ALTER TABLE index_runs DROP COLUMN reused_files;",
+            )
+            .expect("later schema dropped");
+        set_user_version(database.connection(), 1).expect("downgraded");
+    }
+
+    {
+        let database = Database::open(&path).expect("reopened and migrated");
+        assert_eq!(
+            database.schema_version().expect("version"),
+            schema::SCHEMA_VERSION
+        );
+        let repository = database
+            .upsert_repository("C:/projects/upgraded", "upgraded")
+            .expect("repository");
+        let run = database.begin_run(repository.id, "{}").expect("run");
+        database
+            .finish_run(run, "success", &Default::default(), Some(80), None)
+            .expect("run finished");
+        database
+            .store_index(repository.id, &payload())
+            .expect("write after upgrade");
+        assert_eq!(database.counts(repository.id).expect("counts").files, 3);
+        let latest = database
+            .latest_run(repository.id)
+            .expect("latest")
+            .expect("present");
+        assert_eq!(latest.health_score, Some(80));
+    }
+
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn stores_and_replaces_history_frames() {
+    let (database, repository_id) = database();
+    let frame = |ordinal: u32| HistoryFrame {
+        ordinal,
+        commit_sha: format!("sha{ordinal}"),
+        committed_at: format!("2024-01-0{}T00:00:00Z", ordinal + 1),
+        summary: format!("commit {ordinal}"),
+        node_count: 2,
+        edge_count: 1,
+        cycle_count: 0,
+        cycle_members: 0,
+        health: 91,
+        nodes: vec!["a.rs".into(), "b.rs".into()],
+        edges: vec![("a.rs".into(), "b.rs".into())],
+        truncated: false,
+    };
+    database
+        .replace_history(
+            repository_id,
+            &[frame(0), frame(1)],
+            120,
+            &[HistorySkip {
+                commit_sha: "deadbeef".into(),
+                reason: "worktree failed".into(),
+            }],
+        )
+        .expect("stored");
+
+    let frames = database.history(repository_id).expect("read");
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[1].ordinal, 1);
+    assert_eq!(
+        frames[1].edges,
+        vec![("a.rs".to_string(), "b.rs".to_string())]
+    );
+    assert_eq!(frames[0].health, 91);
+
+    let meta = database
+        .history_meta(repository_id)
+        .expect("meta")
+        .expect("present");
+    assert_eq!(meta.commits, 120);
+    assert_eq!(meta.skipped.len(), 1);
+    assert!(
+        meta.built_at.contains('T'),
+        "built_at is a timestamp: {}",
+        meta.built_at
+    );
+
+    database
+        .replace_history(repository_id, &[frame(2)], 10, &[])
+        .expect("replaced");
+    assert_eq!(database.history(repository_id).expect("read").len(), 1);
+
+    database.clear_history(repository_id).expect("cleared");
+    assert!(database.history(repository_id).expect("read").is_empty());
+    assert!(database
+        .history_meta(repository_id)
+        .expect("meta")
+        .is_none());
 }

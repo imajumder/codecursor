@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, errorMessage } from "../api";
 import { Badge, ErrorBox, KeyValue, Meter, Section, Spinner, StatCard, Tabs } from "../components";
+import { ExportButtons } from "../export";
+import { useI18n } from "../i18n";
 import { useApp } from "../store";
 import { hslVar, seriesColors } from "../theme";
 
@@ -15,10 +17,11 @@ export default function Overview({ repositoryId }: { repositoryId: number }) {
   });
 
   const theme = useApp((state) => state.theme);
+  const { t } = useI18n();
   const data = overview.data;
   const colors = useMemo(() => seriesColors(), [theme, overview.dataUpdatedAt]);
 
-  if (overview.isLoading) return <Spinner label="Reading the index" />;
+  if (overview.isLoading) return <Spinner label={t("overview.loading")} />;
   if (overview.isError) return <ErrorBox message={errorMessage(overview.error)} />;
   if (!data) return null;
 
@@ -32,58 +35,63 @@ export default function Overview({ repositoryId }: { repositoryId: number }) {
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        <StatCard label="Files" value={counts.files} hint={counts.total_lines.toLocaleString() + " lines"} />
+        <StatCard label={t("overview.files")} value={counts.files} hint={t("overview.linesHint", { lines: counts.total_lines.toLocaleString() })} />
         <StatCard
-          label="Symbols"
+          label={t("overview.symbols")}
           value={counts.symbols}
           tone="secondary"
-          hint={counts.imports.toLocaleString() + " imports"}
+          hint={t("overview.importsHint", { imports: counts.imports.toLocaleString() })}
         />
         <StatCard
-          label="Dependencies"
+          label={t("overview.dependencies")}
           value={counts.edges}
-          hint={data.graph.roots + " roots · " + data.graph.leaves + " leaves"}
+          hint={t("overview.rootsLeaves", { roots: data.graph.roots, leaves: data.graph.leaves })}
         />
         <StatCard
-          label="Health"
+          label={t("overview.health")}
           value={health.score}
           tone={healthTone}
           hint={
-            (health.weighted === 0 ? "no findings" : health.per_kloc + " per 1k lines") + " · grade " + health.grade
+            (health.weighted === 0 ? t("overview.noFindings") : t("overview.perKloc", { value: health.per_kloc })) +
+            " · " +
+            t("overview.grade", { grade: health.grade })
           }
           footnote={<div className="mt-2"><Meter value={health.score / 100} tone={healthTone} /></div>}
         />
         <StatCard
-          label="Cycles"
+          label={t("overview.cycles")}
           value={data.graph.cycles}
           tone={data.graph.cycles > 0 ? "danger" : "success"}
-          hint={counts.cycle_members + " files in a loop"}
+          hint={t("overview.cycleFiles", { files: counts.cycle_members })}
         />
       </div>
 
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_330px]">
         <div className="flex flex-col gap-4">
           <Section
-            title="Repository composition"
-          subtitle="Recorded by the last index run"
+            title={t("overview.composition")}
+            subtitle={t("overview.compositionHint")}
           action={
-            <Tabs
-              value={tab}
-              onChange={setTab}
-              tabs={[
-                { id: "composition", label: "Composition" },
-                { id: "resolution", label: "Resolution", hint: counts.unresolved_imports },
-                { id: "runs", label: "Runs", hint: data.recent_runs.length },
-              ]}
-            />
+            <div className="flex items-center gap-2">
+              <ExportButtons repositoryId={repositoryId} what="snapshot" />
+              <Tabs
+                value={tab}
+                onChange={setTab}
+                tabs={[
+                  { id: "composition", label: t("overview.tabComposition") },
+                  { id: "resolution", label: t("overview.tabResolution"), hint: counts.unresolved_imports },
+                  { id: "runs", label: t("overview.tabRuns"), hint: data.recent_runs.length },
+                ]}
+              />
+            </div>
           }
         >
           {tab === "composition" ? (
             <div className="flex flex-col gap-4">
               <div>
                 <div className="mb-1.5 flex items-center justify-between text-[11px] text-muted">
-                  <span>Line share</span>
-                  <span className="font-mono">{counts.total_lines.toLocaleString()} lines</span>
+                  <span>{t("overview.lineShare")}</span>
+                  <span className="font-mono">{t("overview.totalLines", { lines: counts.total_lines.toLocaleString() })}</span>
                 </div>
                 <div className="flex h-2 w-full overflow-hidden rounded-full bg-line">
                   {languages.map((entry, index) => (
@@ -101,16 +109,16 @@ export default function Overview({ repositoryId }: { repositoryId: number }) {
               </div>
 
               {languages.length === 0 ? (
-                <p className="text-[11.5px] text-muted">No supported source files were found.</p>
+                <p className="text-[11.5px] text-muted">{t("overview.noSources")}</p>
               ) : (
                 <div className="max-h-[404px] overflow-y-auto pr-1">
                 <table className="w-full text-left">
                   <thead className="sticky top-0 bg-card">
                     <tr className="text-[10.5px] uppercase tracking-[0.09em] text-muted">
-                      <th className="pb-2 font-medium">Language</th>
-                      <th className="pb-2 text-right font-medium">Files</th>
-                      <th className="pb-2 text-right font-medium">Lines</th>
-                      <th className="w-40 pb-2 pl-6 font-medium">Share</th>
+                      <th className="pb-2 font-medium">{t("overview.language")}</th>
+                      <th className="pb-2 text-right font-medium">{t("overview.files")}</th>
+                      <th className="pb-2 text-right font-medium">{t("overview.lines")}</th>
+                      <th className="w-40 pb-2 pl-6 font-medium">{t("overview.share")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -146,8 +154,8 @@ export default function Overview({ repositoryId }: { repositoryId: number }) {
             <div className="flex flex-col gap-4">
               <div>
                 <div className="mb-1.5 flex items-center justify-between text-[11px] text-muted">
-                  <span>Import outcomes</span>
-                  <span className="font-mono">{counts.imports.toLocaleString()} imports</span>
+                  <span>{t("overview.importOutcomes")}</span>
+                  <span className="font-mono">{t("overview.totalImports", { imports: counts.imports.toLocaleString() })}</span>
                 </div>
                 <div className="flex h-2 w-full overflow-hidden rounded-full bg-line">
                   {[
@@ -170,12 +178,12 @@ export default function Overview({ repositoryId }: { repositoryId: number }) {
               <KeyValue
                 columns={2}
                 rows={[
-                  { label: "Resolved edges", value: counts.edges.toLocaleString() },
-                  { label: "Unresolved imports", value: counts.unresolved_imports.toLocaleString() },
-                  { label: "External packages", value: counts.external_imports.toLocaleString() },
-                  { label: "Average out-degree", value: data.graph.average_out_degree.toFixed(2) },
-                  { label: "Root files", value: data.graph.roots },
-                  { label: "Leaf files", value: data.graph.leaves },
+                  { label: t("overview.resolvedEdges"), value: counts.edges.toLocaleString() },
+                  { label: t("overview.unresolvedImports"), value: counts.unresolved_imports.toLocaleString() },
+                  { label: t("overview.externalPackages"), value: counts.external_imports.toLocaleString() },
+                  { label: t("overview.averageOutDegree"), value: data.graph.average_out_degree.toFixed(2) },
+                  { label: t("overview.rootFiles"), value: data.graph.roots },
+                  { label: t("overview.leafFiles"), value: data.graph.leaves },
                 ]}
               />
             </div>
@@ -184,7 +192,7 @@ export default function Overview({ repositoryId }: { repositoryId: number }) {
           {tab === "runs" ? (
             <div className="flex flex-col gap-3">
               {data.recent_runs.length === 0 ? (
-                <p className="text-[11.5px] text-muted">No runs recorded yet.</p>
+                <p className="text-[11.5px] text-muted">{t("overview.noRuns")}</p>
               ) : (
                 <>
                   <div className="flex gap-2 overflow-x-auto pb-1 scroll-x">
@@ -194,7 +202,7 @@ export default function Overview({ repositoryId }: { repositoryId: number }) {
                         className="min-w-[168px] shrink-0 rounded-md border border-line bg-canvas/60 p-2.5"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[11px] text-muted">run #{run.id}</span>
+                          <span className="font-mono text-[11px] text-muted">{t("overview.run", { id: run.id })}</span>
                           <Badge tone={run.status === "completed" ? "resolved" : "error"}>{run.status}</Badge>
                         </div>
                         <p className="mt-1.5 font-mono text-[15px] font-semibold tabular-nums">
@@ -210,7 +218,7 @@ export default function Overview({ repositoryId }: { repositoryId: number }) {
                     ))}
                   </div>
                   <p className="text-[10.5px] text-muted">
-                    Durations and counters are read from the index run log; f = files, s = symbols, e = edges.
+                    {t("overview.runsNote")}
                   </p>
                 </>
               )}
@@ -218,12 +226,12 @@ export default function Overview({ repositoryId }: { repositoryId: number }) {
           ) : null}
           </Section>
 
-          <Section title="Findings mix" subtitle={data.quality.total + " findings from " + Object.keys(data.quality.by_rule).length + " rules"}>
+          <Section title={t("overview.findingsMix")} subtitle={t("overview.findingsMixHint", { findings: data.quality.total, rules: Object.keys(data.quality.by_rule).length })}>
             <div className="flex flex-col gap-2.5">
               {[
-                { label: "Errors", value: data.quality.errors, tone: "danger" as const },
-                { label: "Warnings", value: data.quality.warnings, tone: "warning" as const },
-                { label: "Information", value: data.quality.infos, tone: "primary" as const },
+                { label: t("overview.errors"), value: data.quality.errors, tone: "danger" as const },
+                { label: t("overview.warnings"), value: data.quality.warnings, tone: "warning" as const },
+                { label: t("overview.information"), value: data.quality.infos, tone: "primary" as const },
               ].map((part) => (
                 <div key={part.label}>
                   <div className="mb-1 flex items-center justify-between text-[11.5px]">
@@ -238,29 +246,29 @@ export default function Overview({ repositoryId }: { repositoryId: number }) {
         </div>
 
         <div className="flex flex-col gap-4">
-          <Section title="Repository" subtitle={data.repository.repository.name} dense>
+          <Section title={t("overview.repository")} subtitle={data.repository.repository.name} dense>
             <div className="flex flex-col gap-3 px-4 py-3">
               <div>
-                <p className="eyebrow">Root</p>
+                <p className="eyebrow">{t("overview.root")}</p>
                 <p className="mt-0.5 break-all font-mono text-[11px] leading-snug text-ink">
                   {data.repository.repository.root}
                 </p>
               </div>
               <KeyValue
                 rows={[
-                  { label: "Last indexed", value: (data.repository.repository.last_indexed_at ?? "never").replace("T", " ").replace("Z", "") },
-                  { label: "Commits", value: data.git.commits },
-                  { label: "Branch", value: data.git.branch ?? "-" },
-                  { label: "Head", value: data.git.head ? data.git.head.slice(0, 8) : "-" },
+                  { label: t("overview.lastIndexed"), value: (data.repository.repository.last_indexed_at ?? t("common.never")).replace("T", " ").replace("Z", "") },
+                  { label: t("overview.commits"), value: data.git.commits },
+                  { label: t("overview.branch"), value: data.git.branch ?? "-" },
+                  { label: t("overview.head"), value: data.git.head ? data.git.head.slice(0, 8) : "-" },
                 ]}
               />
             </div>
           </Section>
 
-          <Section title="Parse status" subtitle="How each file was analysed">
+          <Section title={t("overview.parseStatus")} subtitle={t("overview.parseStatusHint")}>
             <div className="flex flex-col gap-2.5">
               {data.repository.parse_status.length === 0 ? (
-                <p className="text-[11.5px] text-muted">No files were parsed.</p>
+                <p className="text-[11.5px] text-muted">{t("overview.noParsed")}</p>
               ) : (
                 data.repository.parse_status.map((entry) => (
                   <div key={entry.status}>

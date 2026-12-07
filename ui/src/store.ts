@@ -6,8 +6,10 @@ export type ViewId =
   | "explorer"
   | "search"
   | "impact"
+  | "history"
   | "git"
   | "quality"
+  | "ownership"
   | "assistant"
   | "docs"
   | "settings";
@@ -16,6 +18,8 @@ export type Theme = "dark" | "light";
 
 const THEME_KEY = "codecursor.theme";
 const SIDEBAR_KEY = "codecursor.sidebar.collapsed";
+const AUTO_REFRESH_KEY = "codecursor.autorefresh";
+const AUTO_REFRESH_SECONDS_KEY = "codecursor.autorefresh.seconds";
 
 function readStorage(key: string): string | null {
   try {
@@ -58,6 +62,8 @@ interface AppState {
   depth: number;
   theme: Theme;
   sidebarCollapsed: boolean;
+  autoRefresh: boolean;
+  autoRefreshSeconds: number;
   setRepository: (repositoryId: number | null) => void;
   setView: (view: ViewId) => void;
   selectFile: (path: string | null) => void;
@@ -65,6 +71,8 @@ interface AppState {
   setTheme: (theme: Theme) => void;
   toggleTheme: () => void;
   toggleSidebar: () => void;
+  toggleAutoRefresh: () => void;
+  setAutoRefreshSeconds: (seconds: number) => void;
 }
 
 export const useApp = create<AppState>((set, get) => ({
@@ -74,6 +82,8 @@ export const useApp = create<AppState>((set, get) => ({
   depth: 3,
   theme: startTheme,
   sidebarCollapsed: readStorage(SIDEBAR_KEY) === "1",
+  autoRefresh: readStorage(AUTO_REFRESH_KEY) === "1",
+  autoRefreshSeconds: Number(readStorage(AUTO_REFRESH_SECONDS_KEY) ?? "15") || 15,
   setRepository: (repositoryId) => set({ repositoryId, selectedFile: null }),
   setView: (view) => set({ view }),
   selectFile: (path) => set({ selectedFile: path }),
@@ -90,4 +100,15 @@ export const useApp = create<AppState>((set, get) => ({
       writeStorage(SIDEBAR_KEY, collapsed ? "1" : "0");
       return { sidebarCollapsed: collapsed };
     }),
+  toggleAutoRefresh: () =>
+    set((state) => {
+      const enabled = !state.autoRefresh;
+      writeStorage(AUTO_REFRESH_KEY, enabled ? "1" : "0");
+      return { autoRefresh: enabled };
+    }),
+  setAutoRefreshSeconds: (seconds) => {
+    const value = Math.max(5, Math.min(600, Math.round(seconds) || 15));
+    writeStorage(AUTO_REFRESH_SECONDS_KEY, String(value));
+    set({ autoRefreshSeconds: value });
+  },
 }));

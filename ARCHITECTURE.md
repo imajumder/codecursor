@@ -9,17 +9,17 @@ same service layer.
 | --- | --- |
 | `codecursor-core` | Domain types: languages, scan settings, parse status, resolution status, symbol and edge kinds, error type |
 | `codecursor-sqlite` | Minimal safe wrapper over the Windows `winsqlite3` library: connection, statements, rows, transactions |
-| `codecursor-scanner` | Directory walk, exclude rules, gitignore matching, binary detection, hashing, line counting, cancellation |
+| `codecursor-scanner` | Directory walk, exclude rules, gitignore matching, binary detection, hashing, line counting, secret detection, cancellation |
 | `codecursor-language` | Structural analysers producing symbols, imports, exports, calls and inheritance references per language |
 | `codecursor-resolver` | Turns import specifiers into file targets with a resolution status and provenance detail |
 | `codecursor-graph` | Dependency graph, cycles, impact, neighbourhoods, hub and entry point detection, snapshots |
-| `codecursor-storage` | Schema, migrations, writes of whole snapshots, reads for every screen, FTS5 search |
+| `codecursor-storage` | Schema, migrations, writes of whole snapshots, reads for every screen, FTS5 search, settings, workspaces, baselines, watchlist |
 | `codecursor-search` | Query parsing (kind:, lang:, path:) and ranking on top of the storage search |
-| `codecursor-gitintel` | Git history extraction through the git CLI, with parsing of numstat and name status output |
+| `codecursor-gitintel` | Git history extraction through the git CLI, with filtering by revision, author and date, and commit-to-commit file diffs |
 | `codecursor-quality` | Rule definitions and evaluation, health score |
-| `codecursor-indexer` | Orchestrates a full run: scan, parse, resolve, graph, git, quality, persist, report |
+| `codecursor-indexer` | Orchestrates a full run: scan, parse (with a content-hash cache), resolve, graph, git, quality, persist, report |
 | `codecursor-ai` | HTTP transport, provider configuration, grounded context bundle and offline answers |
-| `codecursor-app` | Service layer: every query the UI and the CLI need, as plain Rust functions |
+| `codecursor-app` | Service layer: every query the UI and the CLI need, plus ownership, commit diffs, check baselines, exports, alerts and workspace settings |
 | `codecursor-cli` | `codecursor` binary |
 | `src-tauri` | Tauri commands, window and bundling configuration |
 | `ui` | React 18 + TypeScript + Vite frontend |
@@ -34,9 +34,11 @@ validate_repository -> scan -> parse -> resolve -> graph -> git -> quality -> st
 ```
 
 1. **Scan.** `walk::scan_repository` walks the tree, applies exclude rules and gitignore patterns, detects binary files,
-   computes SHA-256 content hashes and line counts, and reports progress plus non-fatal warnings.
+   computes SHA-256 content hashes and line counts, runs the secret detector over text files, and reports progress
+   plus non-fatal warnings.
 2. **Parse.** Only supported languages are parsed. Each file yields a `ParsedFile` with status, symbols, imports,
-   exports, calls, inheritance and diagnostics. Unsupported languages are stored with status `unsupported`.
+   exports, calls, inheritance and diagnostics. A file whose content hash matches the stored parse cache is served
+   from it instead of being parsed again. Unsupported languages are stored with status `unsupported`.
 3. **Resolve.** `resolve_repository` maps every import specifier to a target file, a package, or nothing, and assigns a
    `ResolutionStatus`. Imports that differ only in case or that match several files become `ambiguous`.
 4. **Graph.** `DependencyGraph::build` keeps edges whose status is `resolved` or `partially_resolved`, then computes
@@ -51,16 +53,28 @@ The pipeline is cancellable through `CancellationToken`, and a failed run is rec
 
 ## Data model
 
-SQLite schema version 1:
+SQLite schema version 3:
 
 - `repositories` - one row per folder, keyed by a normalised root path
-- `index_runs` - one row per run with stage counters, duration, status and error
+- `index_runs` - one row per run with stage counters, duration, health score, reused file count, status and error
 - `files`, `symbols`, `imports`, `edges` - the indexed snapshot, all keyed by `repository_id`
 - `commits`, `commit_files` - git history with per file churn
 - `quality_findings` - rule id, severity, path, line, message, detail
 - `ai_conversations`, `ai_messages` - schema for stored assistant conversations
 - `app_settings` - key/value settings, including the assistant configuration as JSON
 - `search_index` - FTS5 virtual table over files, symbols and imports
+- `history_frames` - one sampled commit of the dependency time-lapse: counters plus the file paths and edges of that
+  reconstruction, stored as JSON so forty frames cost megabytes rather than a second index
+- `history_meta` - when the time-lapse was built, how many commits were inspected and which commits were skipped, with
+  the reason for each skip
+- `workspaces`, `workspace_repositories` - named groups of repositories
+- `repository_settings` - per repository JSON (scan settings, languages, quality thresholds, health threshold)
+- `parse_cache` - the analysis of each file keyed by content hash, so unchanged files are never parsed twice
+- `check_baselines` - a stored quality baseline per repository for `codecursor check`
+- `watchlist`, `watchlist_state` - watched paths and thresholds, plus the last value so an alert fires on a crossing
+
+Migration 2 adds the history tables and migration 3 adds the workspace, settings, cache, baseline and watchlist
+tables plus the run health columns; a database written by an earlier version is upgraded in place on open.
 
 Every read the UI performs is expressed as a query in `codecursor-storage/src/read.rs`; there is no second source of
 truth and no mock data path.
@@ -85,6 +99,35 @@ Nothing is inferred silently:
   mapped through an exponential decay, `score = 100 * exp(-(weighted / (kloc + 2)) / 55)`, clamped to 0..100, with
   grades A-D at 90/80/70/60 and E above 40. The score therefore stays meaningful at both ends of the scale: a clean
   repository scores 100 and a flood of findings asymptotically approaches 0 instead of clipping to it.
+- **Incremental parsing**: the cache maps a path to `(content hash, serialized ParsedFile)`. A hit requires the hash
+  to match exactly, entries carry a format version, and paths that no longer exist are evicted after every run.
+- **Ownership**: a file's bus factor is the smallest set of its authors that together made at least 80% of its
+  commits; the repository bus factor is the smallest set of authors covering at least half of the committed files.
+  A file is a knowledge risk when a single author owns it and at least three files depend on it.
+- **Quality gate**: a finding fingerprint is `sha256(rule|path|line|message)`. Drift is the set difference against
+  the baseline: new fingerprints, resolved fingerprints and the change in health score.
+- **Secrets**: the scanner stores only the kind and the line of a match. The value is never copied out of the file.
+- **Read-only SQL**: one statement (the prepare tail must be empty), the leading keyword must be SELECT or WITH,
+  SQLite must classify the prepared statement as read-only, and the connection runs under `PRAGMA query_only`.
+
+## Dependency time-lapse
+
+`AppService::build_history` samples up to forty positions from the first four hundred commits on the first-parent path,
+then reconstructs each one: a detached `git worktree` is added under the system temp folder, indexed into a throwaway
+in-memory database, reduced to counters plus the file paths and resolved edges of that commit, and the worktree is
+removed again by a guard that also runs on panic. Because the frame is indexed from the checked-out tree rather than
+from the present snapshot, a frame can show files that no longer exist and edges that have since been removed.
+
+A commit that cannot be checked out or indexed becomes a `HistorySkip` carrying the reason, so a build over a
+repository with a broken commit still produces frames for the commits around it and states what was left out. The live
+index is never modified, and nothing is inferred for a commit that was skipped.
+
+## Removal simulation
+
+`AppService::simulate_removal` answers "what if this file were deleted" from the stored graph without touching the
+index. It reports the incoming edges that would break, the direct and transitive dependents, the dependents that would
+be left with no other provider (orphaned), the cycles that pass through the file, and the node and edge totals that
+would remain.
 
 ## Quality rules
 
@@ -117,14 +160,19 @@ keeps the documented behaviour:
 
 ## Frontend
 
-The React application is a single page with ten views behind a collapsible sidebar. TanStack Query owns server state,
-Zustand owns the theme, the sidebar state, the selected repository, view and file. The architecture view renders with
-Cytoscape in three layouts (force directed *Nerve*, concentric *Rings*, layered *Flow*), charts use ECharts and the
-source viewer uses Monaco, bundled from the local `monaco-editor` package with its worker so file viewing works
-offline (the default `@monaco-editor/react` behaviour would fetch it from a CDN). Vendor libraries are split into
-separate chunks (monaco, graph, charts, react), leaving the application entry at roughly 55 kB. Every command the UI
-calls is declared in `ui/src/api.ts` with the exact shape the Rust side serialises; when the Tauri bridge is missing
-(for example a plain browser tab) the UI shows a backend notice instead of substituting sample data.
+The React application is a single page with twelve views behind a collapsible sidebar. TanStack Query owns server
+state, Zustand owns the theme, the sidebar state, the auto-refresh interval, the selected repository, view and file.
+Architecture renders with Cytoscape in three layouts (force directed *Nerve*, concentric *Rings*, layered *Flow*),
+charts use ECharts and the source viewer uses Monaco, bundled from the local `monaco-editor` package with its worker
+so file viewing works offline (the default `@monaco-editor/react` behaviour would fetch it from a CDN). Vendor
+libraries are split into separate chunks (monaco, graph, charts, react), leaving the application entry at roughly
+166 kB. Every command the UI calls is declared in `ui/src/api.ts` with the exact shape the Rust side serialises; when
+the Tauri bridge is missing (for example a plain browser tab) the UI shows a backend notice instead of substituting
+sample data.
+
+User interface strings live in `ui/src/i18n/en.json` and `ui/src/i18n/hi.json` and are looked up through
+`useI18n().t(key)`. `ui/scripts/check-i18n.mjs` fails when code uses a key that English lacks or when the Hindi
+resource drifts from the English key set. Rust messages are deliberately not translated.
 
 ## Design system
 

@@ -3,12 +3,14 @@ import { useQuery } from "@tanstack/react-query";
 import { Search as SearchIcon } from "lucide-react";
 import { api, errorMessage } from "../api";
 import { Badge, ErrorBox, Spinner } from "../components";
+import { useI18n } from "../i18n";
 import { useApp } from "../store";
 
 export default function SearchView({ repositoryId }: { repositoryId: number }) {
   const [text, setText] = useState("");
   const [submitted, setSubmitted] = useState("");
   const { selectFile, setView } = useApp();
+  const { t } = useI18n();
 
   const results = useQuery({
     queryKey: ["search", repositoryId, submitted],
@@ -29,34 +31,34 @@ export default function SearchView({ repositoryId }: { repositoryId: number }) {
           <input
             className="input"
             autoFocus
-            placeholder="Search files, symbols and imports (try: kind:symbol DependencyGraph)"
+            placeholder={t("search.placeholder")}
             value={text}
             onChange={(event) => setText(event.target.value)}
           />
           <button type="submit" className="btn-primary">
-            <SearchIcon className="h-4 w-4" /> Search
+            <SearchIcon className="h-4 w-4" /> {t("search.submit")}
           </button>
         </form>
-        <p className="text-xs text-muted">
-          Full text search runs against the SQLite FTS5 index built during indexing. Filters: kind:file, kind:symbol,
-          kind:import, lang:rust, path:crates/graph.
-        </p>
+        <p className="text-xs text-muted">{t("search.hint")}</p>
       </div>
 
       {submitted.length === 0 ? (
-        <p className="text-xs text-muted">Enter a query to search the index.</p>
+        <p className="text-xs text-muted">{t("search.empty")}</p>
       ) : results.isLoading ? (
-        <Spinner label="Searching the index" />
+        <Spinner label={t("search.loading")} />
       ) : results.isError ? (
         <ErrorBox message={errorMessage(results.error)} />
       ) : (
         <div className="panel overflow-hidden">
           <div className="border-b border-line px-4 py-2 text-xs text-muted">
-            {results.data!.total} matches for {results.data!.query}
+            {t("search.matches", {
+              total: results.data!.total,
+              query: results.data!.query.text || submitted,
+            })}
           </div>
           <ul className="max-h-[560px] overflow-y-auto">
             {results.data!.hits.length === 0 ? (
-              <li className="px-4 py-3 text-xs text-muted">No matches.</li>
+              <li className="px-4 py-3 text-xs text-muted">{t("search.noMatches")}</li>
             ) : (
               results.data!.hits.map((hit, index) => (
                 <li key={hit.kind + hit.path + hit.name + index}>
@@ -64,11 +66,7 @@ export default function SearchView({ repositoryId }: { repositoryId: number }) {
                     type="button"
                     className="flex w-full items-center justify-between gap-3 border-b border-line/60 px-4 py-2 text-left hover:bg-sidebar"
                     onClick={() => {
-                      if (hit.kind === "file") {
-                        selectFile(hit.path);
-                      } else {
-                        selectFile(hit.path);
-                      }
+                      selectFile(hit.path);
                       setView("explorer");
                     }}
                   >

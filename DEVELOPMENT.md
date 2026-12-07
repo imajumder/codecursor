@@ -40,6 +40,15 @@ cargo test --offline -p codecursor-graph
 
 # frontend type check
 cd ui; npm run typecheck
+# frontend command contract and interface resources
+cd ui; node scripts/check-contract.mjs; node scripts/check-i18n.mjs
+```
+
+If tests fail while creating a temporary directory (`Access is denied` on a `.tmp…` path), the sandbox blocks the
+system temp directory. Point `TEMP` and `TMP` at a writable folder inside the workspace before running cargo or vite:
+
+```powershell
+$env:TEMP = "$PWD\.tmp-test"; $env:TMP = $env:TEMP
 ```
 
 The tests use real temporary directories and a real temporary git repository; nothing is mocked out. Integration tests
@@ -114,21 +123,21 @@ NSIS script (the Tauri bundler does not need to be installed):
 ```
 crates/core        domain types
 crates/sqlite      winsqlite3 FFI wrapper
-crates/scanner     walk, gitignore, hashing
+crates/scanner     walk, gitignore, hashing, secret detection
 crates/language    structural parsers + tests
 crates/resolver    import resolution
 crates/graph       dependency graph, cycles, impact
-crates/storage     schema, writes, reads, FTS5
+crates/storage     schema, writes, reads, FTS5, settings, workspaces
 crates/search      query parsing and ranking
-crates/gitintel    git CLI history
+crates/gitintel    git CLI history and filters
 crates/quality     rules and health score
-crates/indexer     pipeline orchestration
+crates/indexer     pipeline orchestration, incremental cache
 crates/ai          HTTP transport, grounding, offline answers
 crates/app         service layer used by UI and CLI
 crates/cli         codecursor binary
 src-tauri          desktop shell (own workspace)
 ui                 React frontend
-scripts            icon generation
+scripts            icon generation, version sync
 ```
 
 ## Conventions

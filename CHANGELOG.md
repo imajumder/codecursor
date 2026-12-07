@@ -5,7 +5,70 @@ semantic versioning.
 
 ## [Unreleased]
 
-Nothing yet.
+## [0.4.0] - 2026-12-07
+
+### Added
+
+- Incremental indexing: analyses are cached per file by content hash in the new `parse_cache` table, so an
+  unchanged file is never parsed twice. The `--watch` loop reuses the cache between polls, and the desktop has an
+  Auto-refresh toggle that polls the incremental index on an interval.
+- Git ref filtering: branch or revision, author and date range for the git walk (`--branch`, `--author`, `--since`,
+  `--until`), with a filter bar in the Git view and a branch filter for the time-lapse.
+- Bulk removal simulation (`remove-sim` with several paths, and the Impact screen) and rename simulation
+  (`rename-sim`, reporting every import that would need rewriting).
+- `codecursor check`: a quality gate that compares the index with a stored or file-based JSON baseline, reports new
+  and resolved findings and score drift, and exits with code 1 when the policy fails.
+- Secrets scanning: a scanner pass for private keys, provider tokens, JWTs and credential assignments, surfaced by
+  the new `secret-exposure` quality rule. Only the kind and line are stored, never the value.
+- Commit-to-commit diff: files changed between two revisions from git, plus import and edge deltas from both commits
+  reconstructed in temporary worktrees. Available as `commit-diff` and in the Git view.
+- Ownership and bus factor: per file contributor shares, a bus factor and knowledge-risk flags, in a new Ownership
+  screen and the `ownership` command.
+- Workspace groups and per-repository settings (excludes, included languages, quality thresholds, health threshold),
+  edited in Settings and applied to the next index run.
+- Read-only SQL console: one SELECT or CTE per query, guarded by a leading-keyword check, `sqlite3_stmt_readonly` and
+  `PRAGMA query_only`, available as `sql` and in Settings.
+- Report exports as JSON, CSV or Markdown for the snapshot, the findings and the time-lapse (`export` and buttons on
+  the Overview, Quality and Time-lapse screens).
+- Watchlist thresholds and in-app alerts for health score crossings and watched file metrics.
+- Hindi interface resources alongside English; every migrated UI string is looked up in `ui/src/i18n`.
+
+### Changed
+
+- SQLite schema version 3 adds workspaces, repository settings, the parse cache, check baselines, the watchlist and
+  the health score and reused-file counters of each run; version 2 databases are migrated in place.
+- Quality rules are now twelve (the new `secret-exposure` rule).
+- Version strings are synchronised from the workspace `Cargo.toml` by `scripts/sync-version.mjs`; the installer and
+  the PowerShell installer no longer carry their own stale version.
+- The read-only SQL surface and the export/workspace/watchlist commands are shared by the CLI and the desktop shell
+  through the service layer.
+
+### Fixed
+
+- Search results now show the query text; the UI previously typed the parsed query as a string and rendered the
+  object directly.
+
+### Known limitations
+
+- Parsing remains structural, the index is refreshed by a run (polling, no native watcher), and model transport is
+  plain HTTP only.
+- The i18n resources cover the interface chrome and screens that were migrated; documentation content stays English.
+
+## [0.3.0] - 2026-12-06
+
+### Added
+
+- Dependency time-lapse: sampled commits are reconstructed one at a time in temporary git worktrees and indexed in an
+  in-memory database, and the file paths, edges, cycle counts and health score of each commit are stored as frames.
+  Commits that cannot be rebuilt are reported with the reason instead of being skipped silently.
+- Removal simulation: the Impact screen and `codecursor remove-sim` report the edges a deletion would break, the files
+  that would be left without a provider, the cycles that pass through the file, and the totals that would remain.
+- `codecursor history` and `codecursor history-build` commands, and the Time-lapse screen in the desktop application.
+
+### Changed
+
+- SQLite schema version 2 adds the `history_frames` and `history_meta` tables. An existing database is migrated in
+  place the first time it is opened by this version.
 
 ## [0.2.0] - 2026-12-06
 

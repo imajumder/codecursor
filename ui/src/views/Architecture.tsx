@@ -13,16 +13,17 @@ import {
 } from "lucide-react";
 import { api, errorMessage, type ArchitectureView, type SnapshotEdge } from "../api";
 import { Badge, ErrorBox, IconButton, Section, Spinner } from "../components";
+import { useI18n } from "../i18n";
 import { useApp } from "../store";
 import { tokenColor } from "../theme";
 
 
 type LayoutKind = "nerve" | "rings" | "flow";
 
-const LAYOUTS: { id: LayoutKind; label: string; hint: string }[] = [
-  { id: "nerve", label: "Nerve", hint: "Force layout: clusters follow coupling" },
-  { id: "rings", label: "Rings", hint: "Concentric: most depended on at the core" },
-  { id: "flow", label: "Flow", hint: "Layered: import direction top to bottom" },
+const LAYOUTS: { id: LayoutKind; labelKey: string; hintKey: string }[] = [
+  { id: "nerve", labelKey: "architecture.nerve", hintKey: "architecture.nerveHint" },
+  { id: "rings", labelKey: "architecture.rings", hintKey: "architecture.ringsHint" },
+  { id: "flow", labelKey: "architecture.flow", hintKey: "architecture.flowHint" },
 ];
 
 const SIZES = [200, 600, 1200];
@@ -36,6 +37,7 @@ export default function Architecture({ repositoryId }: { repositoryId: number })
   const [language, setLanguage] = useState("all");
   const [selected, setSelected] = useState<string | null>(null);
   const theme = useApp((state) => state.theme);
+  const { t } = useI18n();
   const selectFile = useApp((state) => state.selectFile);
   const setView = useApp((state) => state.setView);
 
@@ -409,7 +411,7 @@ export default function Architecture({ repositoryId }: { repositoryId: number })
     graph.zoom({ level: graph.zoom() * factor, renderedPosition: { x: graph.width() / 2, y: graph.height() / 2 } });
   };
 
-  if (query.isLoading) return <Spinner label="Reading the dependency graph" />;
+  if (query.isLoading) return <Spinner label={t("architecture.loading")} />;
   if (query.isError) return <ErrorBox message={errorMessage(query.error)} />;
   if (!data) return null;
 
@@ -422,11 +424,11 @@ export default function Architecture({ repositoryId }: { repositoryId: number })
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1.5 text-[11px] text-muted">
-          <span className="chip">{shown} nodes</span>
-          <span className="chip">{data.snapshot.edges.length} edges</span>
-          <span className="chip">{data.stats.cycles} cycles</span>
-          <span className="chip">{data.stats.average_out_degree.toFixed(2)} avg degree</span>
-          {data.snapshot.truncated ? <Badge tone="warning">truncated</Badge> : null}
+          <span className="chip">{t("architecture.nodes", { count: shown })}</span>
+          <span className="chip">{t("architecture.edges", { count: data.snapshot.edges.length })}</span>
+          <span className="chip">{t("architecture.cycles", { count: data.stats.cycles })}</span>
+          <span className="chip">{t("architecture.avgDegree", { value: data.stats.average_out_degree.toFixed(2) })}</span>
+          {data.snapshot.truncated ? <Badge tone="warning">{t("architecture.truncated")}</Badge> : null}
         </div>
         <div className="ml-auto flex items-center gap-1.5">
           <div className="segmented">
@@ -434,30 +436,30 @@ export default function Architecture({ repositoryId }: { repositoryId: number })
               <button
                 key={entry.id}
                 type="button"
-                title={entry.hint}
+                title={t(entry.hintKey)}
                 className={"segmented-item " + (layout === entry.id ? "segmented-item-active" : "")}
                 onClick={() => {
                   setLayout(entry.id);
                   if (cyRef.current) runLayout(cyRef.current, entry.id);
                 }}
               >
-                {entry.label}
+                {t(entry.labelKey)}
               </button>
             ))}
           </div>
           <div className="segmented">
             {[
-              { id: true, label: "Connected" },
-              { id: false, label: "All files" },
+              { id: true, labelKey: "architecture.connected", hintKey: "architecture.connectedHint" },
+              { id: false, labelKey: "architecture.allFiles", hintKey: "architecture.allFilesHint" },
             ].map((option) => (
               <button
                 key={String(option.id)}
                 type="button"
                 className={"segmented-item " + (connectedOnly === option.id ? "segmented-item-active" : "")}
                 onClick={() => setConnectedOnly(option.id)}
-                title={option.id ? "Only files that import or are imported" : "Every indexed file"}
+                title={t(option.hintKey)}
               >
-                {option.label}
+                {t(option.labelKey)}
               </button>
             ))}
           </div>
@@ -468,7 +470,7 @@ export default function Architecture({ repositoryId }: { repositoryId: number })
                 type="button"
                 className={"segmented-item " + (maxNodes === size ? "segmented-item-active" : "")}
                 onClick={() => setMaxNodes(size)}
-                title={"Draw at most " + size + " files"}
+                title={t("architecture.drawAtMost", { size })}
               >
                 {size}
               </button>
@@ -478,10 +480,10 @@ export default function Architecture({ repositoryId }: { repositoryId: number })
             type="button"
             className={"btn " + (focusMode ? "border-primary/50 text-primary" : "")}
             onClick={() => setFocusMode((value) => !value)}
-            title="Dim unrelated files while a node is selected"
+            title={t("architecture.focusHint")}
           >
             <Sparkles className="h-3.5 w-3.5" />
-            Focus
+            {t("architecture.focus")}
           </button>
         </div>
       </div>
@@ -493,18 +495,18 @@ export default function Architecture({ repositoryId }: { repositoryId: number })
               <Search className="h-3.5 w-3.5 text-muted" />
               <input
                 className="w-full bg-transparent text-[12px] text-ink outline-none placeholder:text-muted"
-                placeholder="Find a file in the graph"
+                placeholder={t("architecture.findPlaceholder")}
                 value={needle}
                 onChange={(event) => setNeedle(event.target.value)}
               />
             </label>
             <select
               className="rounded-md border border-line bg-canvas px-2 py-1 text-[12px] text-ink outline-none"
-              aria-label="Language filter"
+              aria-label={t("architecture.languageFilter")}
               value={language}
               onChange={(event) => setLanguage(event.target.value)}
             >
-              <option value="all">Every language</option>
+              <option value="all">{t("architecture.everyLanguage")}</option>
               {languages.map((entry) => (
                 <option key={entry} value={entry}>
                   {entry}
@@ -512,13 +514,13 @@ export default function Architecture({ repositoryId }: { repositoryId: number })
               ))}
             </select>
             <div className="flex items-center gap-0.5">
-              <IconButton label="Zoom out" onClick={() => zoomBy(0.8)}>
+              <IconButton label={t("architecture.zoomOut")} onClick={() => zoomBy(0.8)}>
                 <Minus className="h-3.5 w-3.5" />
               </IconButton>
-              <IconButton label="Zoom in" onClick={() => zoomBy(1.25)}>
+              <IconButton label={t("architecture.zoomIn")} onClick={() => zoomBy(1.25)}>
                 <Plus className="h-3.5 w-3.5" />
               </IconButton>
-              <IconButton label="Fit the graph" onClick={() => cyRef.current?.fit(undefined, 50)}>
+              <IconButton label={t("architecture.fit")} onClick={() => cyRef.current?.fit(undefined, 50)}>
                 <Maximize2 className="h-3.5 w-3.5" />
               </IconButton>
             </div>
@@ -528,24 +530,24 @@ export default function Architecture({ repositoryId }: { repositoryId: number })
             <div ref={containerRef} className="h-[calc(100vh-260px)] min-h-[440px] w-full" />
             <div className="pointer-events-none absolute bottom-2 left-3 flex flex-wrap items-center gap-3 font-mono text-[10px] text-muted">
               <span className="flex items-center gap-1">
-                <span className="h-1.5 w-4 rounded-full bg-primary/60" /> import
+                <span className="h-1.5 w-4 rounded-full bg-primary/60" /> {t("architecture.legendImport")}
               </span>
               <span className="flex items-center gap-1">
-                <span className="h-1.5 w-4 rounded-full border-t border-dashed border-danger" /> unresolved
+                <span className="h-1.5 w-4 rounded-full border-t border-dashed border-danger" /> {t("architecture.legendUnresolved")}
               </span>
               <span className="flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full border border-danger" /> cycle
+                <span className="h-2 w-2 rounded-full border border-danger" /> {t("architecture.legendCycle")}
               </span>
-              <span>size = degree</span>
-              <span>double-click opens the file</span>
+              <span>{t("architecture.legendSize")}</span>
+              <span>{t("architecture.legendDoubleClick")}</span>
             </div>
           </div>
         </div>
 
         <div className="flex flex-col gap-3">
           <Section
-            title={selected ? "Selected file" : "Nothing selected"}
-            subtitle={selected ? undefined : "Click a node to inspect it"}
+            title={selected ? t("architecture.selectedFile") : t("architecture.nothingSelected")}
+            subtitle={selected ? undefined : t("architecture.clickToInspect")}
             action={
               selected ? (
                 <button
@@ -556,7 +558,7 @@ export default function Architecture({ repositoryId }: { repositoryId: number })
                     setView("explorer");
                   }}
                 >
-                  <ExternalLink className="h-3.5 w-3.5" /> Open
+                  <ExternalLink className="h-3.5 w-3.5" /> {t("architecture.open")}
                 </button>
               ) : null
             }
@@ -575,10 +577,10 @@ export default function Architecture({ repositoryId }: { repositoryId: number })
                 </div>
                 <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
                   {[
-                    ["lines", selectedInfo.line_count],
-                    ["symbols", selectedInfo.symbol_count],
-                    ["depends on", selectedInfo.node.out_degree],
-                    ["used by", selectedInfo.node.in_degree],
+                    [t("architecture.metricLines"), selectedInfo.line_count],
+                    [t("architecture.metricSymbols"), selectedInfo.symbol_count],
+                    [t("architecture.metricDependsOn"), selectedInfo.node.out_degree],
+                    [t("architecture.metricUsedBy"), selectedInfo.node.in_degree],
                   ].map(([label, value]) => (
                     <div key={label as string} className="rounded border border-line bg-canvas/60 px-2 py-1.5">
                       <p className="text-[9.5px] uppercase tracking-wide text-muted">{label}</p>
@@ -587,10 +589,10 @@ export default function Architecture({ repositoryId }: { repositoryId: number })
                   ))}
                 </div>
                 <div>
-                  <p className="eyebrow mb-1">Depends on ({selectedOut.length})</p>
+                  <p className="eyebrow mb-1">{t("architecture.dependsOn", { count: selectedOut.length })}</p>
                   <ul className="max-h-32 overflow-y-auto">
                     {selectedOut.length === 0 ? (
-                      <li className="text-[11px] text-muted">No outgoing imports.</li>
+                      <li className="text-[11px] text-muted">{t("architecture.noOutgoing")}</li>
                     ) : (
                       selectedOut.slice(0, 40).map((edge) => (
                         <li key={"out" + edge.target}>
@@ -609,10 +611,10 @@ export default function Architecture({ repositoryId }: { repositoryId: number })
                   </ul>
                 </div>
                 <div>
-                  <p className="eyebrow mb-1">Used by ({selectedIn.length})</p>
+                  <p className="eyebrow mb-1">{t("architecture.usedBy", { count: selectedIn.length })}</p>
                   <ul className="max-h-32 overflow-y-auto">
                     {selectedIn.length === 0 ? (
-                      <li className="text-[11px] text-muted">No other file imports this one.</li>
+                      <li className="text-[11px] text-muted">{t("architecture.noIncoming")}</li>
                     ) : (
                       selectedIn.slice(0, 40).map((edge) => (
                         <li key={"in" + edge.source}>
@@ -633,16 +635,15 @@ export default function Architecture({ repositoryId }: { repositoryId: number })
               </div>
             ) : (
               <p className="text-[11.5px] leading-relaxed text-muted">
-                Nodes are files, sized by how many other files depend on them. Drag the canvas to pan, scroll to
-                zoom, click a node to inspect it and double-click to open it in the explorer.
+                {t("architecture.nothingSelectedHint")}
               </p>
             )}
           </Section>
 
-          <Section title="Cycles" subtitle={data.cycles.length + " import loops"} dense>
+          <Section title={t("architecture.cyclesTitle")} subtitle={t("architecture.cyclesHint", { count: data.cycles.length })} dense>
             <div className="max-h-56 overflow-y-auto px-3 py-2">
               {data.cycles.length === 0 ? (
-                <p className="text-[11px] text-muted">No import cycle was found.</p>
+                <p className="text-[11px] text-muted">{t("architecture.noCycle")}</p>
               ) : (
                 <ul className="flex flex-col gap-1.5">
                   {data.cycles.slice(0, 20).map((cycle, index) => (

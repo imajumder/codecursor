@@ -6,8 +6,8 @@
 use codecursor_graph::{Cycle, GraphSnapshot, GraphStats, ImpactReport, SnapshotNode};
 use codecursor_quality::{QualitySummary, RuleDefinition};
 use codecursor_storage::types::{
-    CoChange, CommitRecord, FileRecord, FindingRecord, HotFile, ImportRecord, IndexRun,
-    LanguageStat, RepositoryCounts, RepositoryRecord, SymbolRecord,
+    CoChange, CommitRecord, FileRecord, FindingRecord, HistoryFrame, HistorySkip, HotFile,
+    ImportRecord, IndexRun, LanguageStat, RepositoryCounts, RepositoryRecord, SymbolRecord,
 };
 use serde::{Deserialize, Serialize};
 
@@ -139,4 +139,169 @@ pub struct AssistantAnswer {
     pub latency_ms: u64,
     pub context_chars: usize,
     pub sources: Vec<String>,
+}
+
+/// What the time-lapse can show, and why it cannot show anything yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryAvailability {
+    pub available: bool,
+    pub reason: Option<String>,
+    pub built_at: Option<String>,
+    pub commits: u32,
+    pub sampled: u32,
+    pub oldest: Option<String>,
+    pub newest: Option<String>,
+}
+
+/// Time-lapse payload: sampled frames plus the commits that were skipped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryView {
+    pub repository: RepositoryRecord,
+    pub frames: Vec<HistoryFrame>,
+    pub availability: HistoryAvailability,
+    pub skipped: Vec<HistorySkip>,
+}
+
+/// What deleting one file would break right now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemovalSimulation {
+    pub path: String,
+    pub direct_dependents: Vec<String>,
+    pub transitive_dependents: Vec<String>,
+    pub broken_edges: u32,
+    pub orphaned: Vec<String>,
+    pub cycles_affected: u32,
+    pub remaining_nodes: u32,
+    pub remaining_edges: u32,
+}
+
+/// One author's share of a file's commits.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AuthorShare {
+    pub author: String,
+    pub commits: u32,
+    pub share: f64,
+}
+
+/// Ownership of one file, joined with its current fan-in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileOwnership {
+    pub path: String,
+    pub commits: u32,
+    pub authors: Vec<AuthorShare>,
+    pub bus_factor: u32,
+    pub top_author: Option<String>,
+    pub top_share: f64,
+    pub dependents: u32,
+    pub risk: bool,
+}
+
+/// Ownership payload: per file rows plus the repository bus factor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OwnershipView {
+    pub repository: RepositoryRecord,
+    pub bus_factor: u32,
+    pub contributors: u32,
+    pub risky_files: Vec<String>,
+    pub files: Vec<FileOwnership>,
+}
+
+/// Rows returned by the read-only SQL console.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SqlQueryResult {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<serde_json::Value>>,
+    pub truncated: bool,
+}
+
+/// One import that appeared or disappeared between two commits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportDelta {
+    pub path: String,
+    pub line: u32,
+    pub specifier: String,
+    pub status: String,
+    pub target: Option<String>,
+}
+
+/// One dependency edge that appeared or disappeared between two commits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdgeDelta {
+    pub source: String,
+    pub target: String,
+    pub kind: String,
+    pub line: u32,
+}
+
+/// Import and edge changes between two reconstructed commits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitGraphDiff {
+    pub imports_added: Vec<ImportDelta>,
+    pub imports_removed: Vec<ImportDelta>,
+    pub edges_added: Vec<EdgeDelta>,
+    pub edges_removed: Vec<EdgeDelta>,
+    pub nodes_base: u32,
+    pub nodes_head: u32,
+    pub edges_base: u32,
+    pub edges_head: u32,
+}
+
+/// Files (always) and graph relationships (on request) changed by one commit range.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitDiff {
+    pub base: String,
+    pub head: String,
+    pub files: Vec<PathChange>,
+    pub graph: Option<CommitGraphDiff>,
+}
+
+/// One file changed between two revisions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathChange {
+    pub path: String,
+    pub change_type: String,
+}
+
+/// One import edge that a deletion would break.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrokenEdge {
+    pub from: String,
+    pub to: String,
+    pub kind: String,
+    pub line: u32,
+}
+
+/// What deleting several files at once would break.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BulkRemovalSimulation {
+    pub removed: Vec<String>,
+    pub broken_edges: Vec<BrokenEdge>,
+    pub orphaned: Vec<String>,
+    pub transitive_dependents: Vec<String>,
+    pub cycles_affected: u32,
+    pub remaining_nodes: u32,
+    pub remaining_edges: u32,
+}
+
+/// One import that refers to a file being renamed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenameReference {
+    pub importer: String,
+    pub line: u32,
+    pub specifier: String,
+    /// The rewritten specifier, when it can be computed exactly.
+    pub proposed_specifier: Option<String>,
+    /// Why no rewrite was proposed, when it could not be computed.
+    pub reason: Option<String>,
+}
+
+/// What renaming one file would require.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenameSimulation {
+    pub old_path: String,
+    pub new_path: String,
+    pub references: Vec<RenameReference>,
+    pub dependents: Vec<String>,
+    pub cycles_affected: u32,
+    pub broken_if_unchanged: u32,
 }

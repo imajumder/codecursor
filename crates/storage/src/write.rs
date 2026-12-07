@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 
 use codecursor_sqlite::Value;
 
-use crate::types::{IndexPayload, IndexRun, IndexRunCounters, IndexedCommit, IndexedFinding};
+use crate::types::{
+    HistoryFrame, HistorySkip, IndexPayload, IndexRun, IndexRunCounters, IndexedCommit,
+    IndexedFinding,
+};
 use crate::{now, Database, Result, StorageError};
 
 /// Counts describing what a stored index contains.
@@ -38,13 +41,15 @@ impl Database {
         run_id: i64,
         status: &str,
         counters: &IndexRunCounters,
+        health_score: Option<u32>,
         error: Option<&str>,
     ) -> Result<()> {
         self.connection.execute(
             "UPDATE index_runs SET finished_at = ?1, status = ?2, duration_ms = ?3,
                 files_indexed = ?4, symbols_indexed = ?5, imports_indexed = ?6,
-                edges_indexed = ?7, unresolved_imports = ?8, external_imports = ?9, error = ?10
-             WHERE id = ?11",
+                edges_indexed = ?7, unresolved_imports = ?8, external_imports = ?9,
+                health_score = ?10, reused_files = ?11, error = ?12
+             WHERE id = ?13",
             &[
                 Value::Text(now()),
                 Value::Text(status.to_string()),
@@ -55,6 +60,11 @@ impl Database {
                 Value::Integer(counters.edges_indexed as i64),
                 Value::Integer(counters.unresolved_imports as i64),
                 Value::Integer(counters.external_imports as i64),
+                match health_score {
+                    Some(score) => Value::Integer(score as i64),
+                    None => Value::Null,
+                },
+                Value::Integer(counters.reused_files as i64),
                 match error {
                     Some(message) => Value::Text(message.to_string()),
                     None => Value::Null,
@@ -309,7 +319,7 @@ impl Database {
         Ok(self.connection.query_optional(
             "SELECT id, repository_id, started_at, finished_at, status, duration_ms, files_indexed,
                 symbols_indexed, imports_indexed, edges_indexed, unresolved_imports, external_imports,
-                error, settings_json
+                health_score, reused_files, error, settings_json
              FROM index_runs WHERE repository_id = ?1 ORDER BY id DESC LIMIT 1",
             &[Value::Integer(repository_id)],
             map_run,
@@ -321,7 +331,7 @@ impl Database {
         Ok(self.connection.query_all(
             "SELECT id, repository_id, started_at, finished_at, status, duration_ms, files_indexed,
                 symbols_indexed, imports_indexed, edges_indexed, unresolved_imports, external_imports,
-                error, settings_json
+                health_score, reused_files, error, settings_json
              FROM index_runs WHERE repository_id = ?1 ORDER BY id DESC LIMIT ?2",
             &[Value::Integer(repository_id), Value::Integer(limit as i64)],
             map_run,
@@ -343,7 +353,81 @@ fn map_run(row: &codecursor_sqlite::Row) -> codecursor_sqlite::Result<IndexRun> 
         edges_indexed: row.int(9)? as u32,
         unresolved_imports: row.int(10)? as u32,
         external_imports: row.int(11)? as u32,
-        error: row.opt_text(12)?,
-        settings_json: row.text(13)?,
+        health_score: row.get_opt::<i64>(12)?.map(|value| value as u32),
+        reused_files: row.int(13)? as u32,
+        error: row.opt_text(14)?,
+        settings_json: row.text(15)?,
     })
+}
+
+impl Database {
+    /// Replace the sampled history of one repository.
+    pub fn replace_history(
+        &self,
+        repository_id: i64,
+        frames: &[HistoryFrame],
+        commits: usize,
+        skipped: &[HistorySkip],
+    ) -> Result<()> {
+        let transaction = self.connection.transaction()?;
+        let connection = transaction.connection();
+        connection.execute(
+            "DELETE FROM history_frames WHERE repository_id = ?1",
+            &[Value::Integer(repository_id)],
+        )?;
+        for frame in frames {
+            connection.execute(
+                "INSERT INTO history_frames (repository_id, ordinal, commit_sha, committed_at,
+                    summary, node_count, edge_count, cycle_count, cycle_members, health,
+                    nodes_json, edges_json, truncated)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                &[
+                    Value::Integer(repository_id),
+                    Value::Integer(frame.ordinal as i64),
+                    Value::Text(frame.commit_sha.clone()),
+                    Value::Text(frame.committed_at.clone()),
+                    Value::Text(frame.summary.clone()),
+                    Value::Integer(frame.node_count as i64),
+                    Value::Integer(frame.edge_count as i64),
+                    Value::Integer(frame.cycle_count as i64),
+                    Value::Integer(frame.cycle_members as i64),
+                    Value::Integer(frame.health as i64),
+                    Value::Text(serde_json::to_string(&frame.nodes)?),
+                    Value::Text(serde_json::to_string(&frame.edges)?),
+                    Value::Integer(if frame.truncated { 1 } else { 0 }),
+                ],
+            )?;
+        }
+        connection.execute(
+            "INSERT INTO history_meta (repository_id, built_at, commits, frames, skipped_json)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(repository_id) DO UPDATE SET
+                built_at = excluded.built_at,
+                commits = excluded.commits,
+                frames = excluded.frames,
+                skipped_json = excluded.skipped_json",
+            &[
+                Value::Integer(repository_id),
+                Value::Text(now()),
+                Value::Integer(commits as i64),
+                Value::Integer(frames.len() as i64),
+                Value::Text(serde_json::to_string(skipped)?),
+            ],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Drop every sampled history frame for one repository.
+    pub fn clear_history(&self, repository_id: i64) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM history_frames WHERE repository_id = ?1",
+            &[Value::Integer(repository_id)],
+        )?;
+        self.connection.execute(
+            "DELETE FROM history_meta WHERE repository_id = ?1",
+            &[Value::Integer(repository_id)],
+        )?;
+        Ok(())
+    }
 }

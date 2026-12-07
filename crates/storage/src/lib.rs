@@ -7,6 +7,7 @@
 pub mod read;
 pub mod schema;
 pub mod search;
+pub mod settings;
 pub mod types;
 pub mod write;
 

@@ -4,7 +4,8 @@ use codecursor_sqlite::{Row, Value};
 
 use crate::types::{
     CoChange, CommitFileRecord, CommitRecord, EdgeRecord, FileFilter, FileRecord, FileSort,
-    FindingRecord, HotFile, ImportRecord, LanguageStat, RepositoryCounts, SymbolRecord,
+    FindingRecord, HistoryFrame, HistoryMeta, HistorySkip, HotFile, ImportRecord, LanguageStat,
+    RepositoryCounts, SymbolRecord,
 };
 use crate::{Database, Result};
 
@@ -441,4 +442,82 @@ fn map_import(row: &Row) -> codecursor_sqlite::Result<ImportRecord> {
         target: row.opt_text(7)?,
         detail: row.text(8)?,
     })
+}
+
+impl Database {
+    /// Sampled dependency history for one repository, oldest first.
+    pub fn history(&self, repository_id: i64) -> Result<Vec<HistoryFrame>> {
+        type RawFrame = (
+            u32,
+            String,
+            String,
+            String,
+            u32,
+            u32,
+            u32,
+            u32,
+            u32,
+            String,
+            String,
+            bool,
+        );
+        let rows: Vec<RawFrame> = self.connection.query_all(
+            "SELECT ordinal, commit_sha, committed_at, summary, node_count, edge_count,
+                cycle_count, cycle_members, health, nodes_json, edges_json, truncated
+             FROM history_frames WHERE repository_id = ?1 ORDER BY ordinal",
+            &[Value::Integer(repository_id)],
+            |row| {
+                Ok((
+                    row.int(0)? as u32,
+                    row.text(1)?,
+                    row.text(2)?,
+                    row.text(3)?,
+                    row.int(4)? as u32,
+                    row.int(5)? as u32,
+                    row.int(6)? as u32,
+                    row.int(7)? as u32,
+                    row.int(8)? as u32,
+                    row.text(9)?,
+                    row.text(10)?,
+                    row.int(11)? != 0,
+                ))
+            },
+        )?;
+        let mut frames = Vec::with_capacity(rows.len());
+        for row in rows {
+            frames.push(HistoryFrame {
+                ordinal: row.0,
+                commit_sha: row.1,
+                committed_at: row.2,
+                summary: row.3,
+                node_count: row.4,
+                edge_count: row.5,
+                cycle_count: row.6,
+                cycle_members: row.7,
+                health: row.8,
+                nodes: serde_json::from_str(&row.9)?,
+                edges: serde_json::from_str(&row.10)?,
+                truncated: row.11,
+            });
+        }
+        Ok(frames)
+    }
+
+    /// Provenance of the stored history, if it was ever built.
+    pub fn history_meta(&self, repository_id: i64) -> Result<Option<HistoryMeta>> {
+        let row = self.connection.query_optional(
+            "SELECT built_at, commits, skipped_json FROM history_meta WHERE repository_id = ?1",
+            &[Value::Integer(repository_id)],
+            |row| Ok((row.text(0)?, row.int(1)?, row.text(2)?)),
+        )?;
+        let Some((built_at, commits, skipped_json)) = row else {
+            return Ok(None);
+        };
+        let skipped: Vec<HistorySkip> = serde_json::from_str(&skipped_json)?;
+        Ok(Some(HistoryMeta {
+            built_at,
+            commits: commits as u32,
+            skipped,
+        }))
+    }
 }

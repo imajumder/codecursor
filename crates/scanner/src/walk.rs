@@ -24,6 +24,8 @@ pub struct ScannedFile {
     pub too_large: bool,
     pub is_symlink: bool,
     pub depth: u32,
+    /// Credential-like lines found in a text file, without their values.
+    pub secret_hits: Vec<crate::secrets::SecretMatch>,
 }
 
 /// Progress tick emitted during a scan.
@@ -311,6 +313,7 @@ impl<'a> WalkState<'a> {
                 too_large: true,
                 is_symlink,
                 depth,
+                secret_hits: Vec::new(),
             });
         }
 
@@ -331,6 +334,11 @@ impl<'a> WalkState<'a> {
             Some(sha256_hex(&bytes))
         };
         let line_count = if is_binary { 0 } else { count_lines(&bytes) };
+        let secret_hits = if is_binary {
+            Vec::new()
+        } else {
+            crate::secrets::scan_secrets(&String::from_utf8_lossy(&bytes))
+        };
 
         Ok(ScannedFile {
             path: relative.to_string(),
@@ -343,6 +351,7 @@ impl<'a> WalkState<'a> {
             too_large: false,
             is_symlink,
             depth,
+            secret_hits,
         })
     }
 
