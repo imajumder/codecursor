@@ -44,22 +44,6 @@ numbers you see in the UI are the numbers the analysers computed.
 | Interface languages | English and Hindi resources behind one key lookup, switchable in Settings |
 | AI assistant | Answers grounded in a context bundle built from the index; uses a configured model provider or answers from the index alone and says which |
 
-## Screens
-
-Overview, Architecture, Quality, Impact, Time-lapse, Ownership, Explorer, Search, Git history, Assistant, Documentation
-and Settings.
-
-The interface is built from one set of design tokens with a dark and a light theme; every chart, the graph and the
-code view read the same tokens, so switching the theme never leaves a panel unreadable. The sidebar collapses to
-icons (state is remembered), screens cross-fade in, and long reports are laid out as horizontal ribbons, tabbed
-panels and tables instead of one long column. There are no gradient textures anywhere.
-
-| Shortcut | Action |
-| --- | --- |
-| `Ctrl+K` | Command palette: jump to any screen |
-| `Ctrl+B` | Collapse or expand the sidebar |
-| `Enter` | Open the highlighted file in the explorer (from a findings row) |
-
 ## Requirements
 
 - Windows 10 or newer (x64)
