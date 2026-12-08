@@ -50,27 +50,6 @@ numbers you see in the UI are the numbers the analysers computed.
 | Interface languages | English and Hindi resources behind one key lookup, switchable in Settings |
 | AI assistant | Answers grounded in a context bundle built from the index; uses a configured model provider or answers from the index alone and says which |
 
-## Screens
-
-Overview, Architecture, Architecture rules, Quality, Impact, Time-lapse, Ownership, Explorer, Search, Git history,
-Assistant, Documentation and Settings.
-
-The interface is built from one set of design tokens with a dark and a light theme; every chart, the graph and the
-code view read the same tokens, so switching the theme never leaves a panel unreadable. The sidebar is resizable and
-collapses to icons, the repository and screen are remembered across restarts, screens cross-fade in, and long reports
-are laid out as tabbed panels, timelines and tables instead of one long column. There are no gradient textures
-anywhere. `ui/scripts/check-theme.mjs` keeps the two themes in token parity.
-
-| Shortcut | Action |
-| --- | --- |
-| `Ctrl+K` | Command palette: screens, repositories, files and actions |
-| `Ctrl+1..9` | Jump to a screen |
-| `Ctrl+Shift+F` | Open search |
-| `Ctrl+B` | Collapse or expand the sidebar |
-| `F` | Fit the architecture graph |
-| `Esc` | Close an overlay, the palette or a filter |
-| `Enter` | Open the highlighted result or finding |
-
 ## Requirements
 
 - Windows 10 or newer (x64)
