@@ -203,6 +203,33 @@ export default function SettingsView() {
     },
   });
 
+  // The settings actually sent to the backend, and whether they differ from
+  // what is stored. Save stays disabled until something really changed.
+  const pendingSettings: RepositorySettings | null = settingsDraft
+    ? {
+        ...settingsDraft,
+        scan: {
+          ...settingsDraft.scan,
+          excluded_directories: splitLines(excludedDirs),
+          excluded_patterns: splitLines(excludedPatterns),
+        },
+        included_languages: splitCommas(includedLanguages),
+      }
+    : null;
+  const settingsDirty =
+    pendingSettings !== null &&
+    repositorySettings.data !== undefined &&
+    JSON.stringify(pendingSettings) !== JSON.stringify(repositorySettings.data);
+
+  function resetSettings() {
+    const original = repositorySettings.data;
+    if (!original) return;
+    setSettingsDraft(original);
+    setExcludedDirs(original.scan.excluded_directories.join("\n"));
+    setExcludedPatterns(original.scan.excluded_patterns.join("\n"));
+    setIncludedLanguages(original.included_languages.join(", "));
+  }
+
   const current = repositories.data?.find((entry) => entry.repository.id === repositoryId) ?? null;
 
   return (
@@ -288,6 +315,26 @@ export default function SettingsView() {
             </p>
           </div>
         </div>
+      </Section>
+
+      <Section title={t("settings.shortcuts")} subtitle={t("settings.shortcutsHint")}>
+        <ul className="grid gap-1.5 sm:grid-cols-2">
+          {(
+            [
+              ["Ctrl+K", "settings.shortcutPalette"],
+              ["Ctrl+B", "settings.shortcutSidebar"],
+              ["Ctrl+1..9", "settings.shortcutScreens"],
+              ["Ctrl+Shift+F", "settings.shortcutSearch"],
+              ["F", "settings.shortcutFit"],
+              ["Esc", "settings.shortcutEscape"],
+            ] as const
+          ).map(([keys, label]) => (
+            <li key={keys} className="flex items-center justify-between gap-2 border-b border-line/60 py-1 text-[11.5px] text-muted">
+              <span>{t(label)}</span>
+              <span className="kbd shrink-0">{keys}</span>
+            </li>
+          ))}
+        </ul>
       </Section>
 
       <Section title={t("settings.repositories")} subtitle={t("settings.repositoriesHint")}>
@@ -393,7 +440,9 @@ export default function SettingsView() {
                     setSettingsDraft({
                       ...settingsDraft,
                       health_threshold:
-                        event.target.value === "" ? null : Number(event.target.value),
+                        event.target.value === ""
+                          ? null
+                          : Math.max(0, Math.min(100, Number(event.target.value))),
                     })
                   }
                 />
@@ -434,24 +483,26 @@ export default function SettingsView() {
               <button
                 type="button"
                 className="btn-primary"
-                disabled={saveSettings.isPending}
-                onClick={() =>
-                  saveSettings.mutate({
-                    ...settingsDraft,
-                    scan: {
-                      ...settingsDraft.scan,
-                      excluded_directories: splitLines(excludedDirs),
-                      excluded_patterns: splitLines(excludedPatterns),
-                    },
-                    included_languages: splitCommas(includedLanguages),
-                  })
-                }
+                disabled={!settingsDirty || saveSettings.isPending}
+                onClick={() => pendingSettings && saveSettings.mutate(pendingSettings)}
               >
-                Save settings
+                {saveSettings.isPending ? t("settings.saving") : t("settings.save")}
               </button>
-              <span className="text-[11px] text-muted">
-                Applied to the next index run of this repository.
-              </span>
+              <button
+                type="button"
+                className="btn"
+                disabled={!settingsDirty}
+                onClick={resetSettings}
+              >
+                {t("settings.reset")}
+              </button>
+              {settingsDirty ? (
+                <span className="text-[11px] text-warning">{t("settings.unsaved")}</span>
+              ) : saveSettings.isSuccess ? (
+                <span className="text-[11px] text-success">{t("settings.saved")}</span>
+              ) : (
+                <span className="text-[11px] text-muted">{t("settings.noChanges")}</span>
+              )}
             </div>
           </div>
         )}

@@ -17,6 +17,9 @@ export default function Overview({ repositoryId }: { repositoryId: number }) {
   });
 
   const theme = useApp((state) => state.theme);
+  const setView = useApp((state) => state.setView);
+  const setExplorerLanguage = useApp((state) => state.setExplorerLanguage);
+  const setExplorerParseStatus = useApp((state) => state.setExplorerParseStatus);
   const { t } = useI18n();
   const data = overview.data;
   const colors = useMemo(() => seriesColors(), [theme, overview.dataUpdatedAt]);
@@ -123,7 +126,16 @@ export default function Overview({ repositoryId }: { repositoryId: number }) {
                   </thead>
                   <tbody>
                     {languages.map((entry, index) => (
-                      <tr key={entry.language} className="table-row">
+                      <tr
+                        key={entry.language}
+                        className="table-row cursor-pointer"
+                        onClick={() => {
+                          setExplorerLanguage(entry.language);
+                          setExplorerParseStatus(null);
+                          setView("explorer");
+                        }}
+                        title={t("overview.openLanguage", { language: entry.language })}
+                      >
                         <td className="py-1.5">
                           <span className="flex items-center gap-2">
                             <span
@@ -271,7 +283,17 @@ export default function Overview({ repositoryId }: { repositoryId: number }) {
                 <p className="text-[11.5px] text-muted">{t("overview.noParsed")}</p>
               ) : (
                 data.repository.parse_status.map((entry) => (
-                  <div key={entry.status}>
+                  <button
+                    key={entry.status}
+                    type="button"
+                    className="w-full text-left"
+                    onClick={() => {
+                      setExplorerLanguage(null);
+                      setExplorerParseStatus(entry.status);
+                      setView("explorer");
+                    }}
+                    title={t("overview.openParseStatus", { status: entry.status })}
+                  >
                     <div className="mb-1 flex items-center justify-between text-[11.5px]">
                       <span className="text-muted first-letter:uppercase">{entry.status.replace(/_/g, " ")}</span>
                       <span className="font-mono">{entry.files}</span>
@@ -280,7 +302,7 @@ export default function Overview({ repositoryId }: { repositoryId: number }) {
                       value={entry.files / Math.max(1, counts.files)}
                       tone={entry.status === "ok" ? "success" : entry.status === "partial" ? "warning" : "danger"}
                     />
-                  </div>
+                  </button>
                 ))
               )}
             </div>

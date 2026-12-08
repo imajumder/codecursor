@@ -49,6 +49,24 @@ export function StatCard(props: {
   );
 }
 
+/** One number with a label, for dense summary strips inside a panel. */
+export function Metric(props: { label: string; value: ReactNode; tone?: Tone; hint?: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <p className="text-[10.5px] leading-tight text-muted">{props.label}</p>
+      <p
+        className={
+          "mt-1 font-mono text-[17px] font-semibold leading-none tabular-nums " +
+          (props.tone ? TONE_TEXT[props.tone] : "text-ink")
+        }
+      >
+        {props.value}
+      </p>
+      {props.hint ? <p className="mt-1 truncate text-[10.5px] text-muted">{props.hint}</p> : null}
+    </div>
+  );
+}
+
 export function Section(props: {
   title: string;
   subtitle?: string;
@@ -57,10 +75,16 @@ export function Section(props: {
   className?: string;
   dense?: boolean;
   footer?: ReactNode;
+  /** Keeps the section header visible while its content scrolls past. */
+  stickyHeader?: boolean;
 }) {
   return (
     <section className={"panel flex min-w-0 flex-col " + (props.className ?? "")}>
-      <header className="section-head">
+      <header
+        className={
+          "section-head " + (props.stickyHeader ? "sticky top-0 z-20 rounded-t-[8px] bg-card" : "")
+        }
+      >
         <div className="min-w-0">
           <h2 className="truncate text-[13px] font-semibold text-ink">{props.title}</h2>
           {props.subtitle ? <p className="truncate text-[11.5px] text-muted">{props.subtitle}</p> : null}

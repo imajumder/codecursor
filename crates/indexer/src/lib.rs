@@ -260,7 +260,7 @@ pub fn index_repository(
         0,
         "writing index snapshot",
     ));
-    database.store_index(repository.id, &snapshot.payload)?;
+    database.store_index_with_run(repository.id, Some(run_id), &snapshot.payload)?;
     if !snapshot.commits.is_empty() {
         database.store_commits(repository.id, &snapshot.commits)?;
     }
@@ -317,7 +317,7 @@ pub fn index_repository(
                     0,
                     "changes detected; storing updated index",
                 ));
-                database.store_index(repository.id, &outcome.payload)?;
+                database.store_index_with_run(repository.id, Some(run_id), &outcome.payload)?;
                 if !outcome.commits.is_empty() {
                     database.store_commits(repository.id, &outcome.commits)?;
                 }

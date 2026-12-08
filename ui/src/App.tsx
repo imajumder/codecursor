@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Binary,
@@ -16,6 +16,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
+  Scale,
   Search,
   Settings as SettingsIcon,
   ShieldCheck,
@@ -24,6 +25,7 @@ import {
   Waypoints,
 } from "lucide-react";
 import { api, backendAvailable, errorMessage } from "./api";
+import type { RepositorySummary } from "./api";
 import { BackendNotice, Empty, ErrorBox, IconButton, ViewBoundary } from "./components";
 import { useApp, type ViewId } from "./store";
 import { useI18n } from "./i18n";
@@ -31,6 +33,7 @@ import { useToast } from "./toast";
 import { version } from "../package.json";
 import Overview from "./views/Overview";
 import Architecture from "./views/Architecture";
+import ArchitectureRules from "./views/ArchitectureRules";
 import Explorer from "./views/Explorer";
 import SearchView from "./views/SearchView";
 import Impact from "./views/Impact";
@@ -59,6 +62,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: "overview", labelKey: "nav.overview", icon: LayoutDashboard },
       { id: "architecture", labelKey: "nav.architecture", icon: Boxes },
+      { id: "rules", labelKey: "nav.rules", icon: Scale },
       { id: "quality", labelKey: "nav.quality", icon: ShieldCheck },
       { id: "impact", labelKey: "nav.impact", icon: Waypoints },
       { id: "history", labelKey: "nav.history", icon: HistoryIcon },
@@ -88,6 +92,7 @@ const NAV: NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 const TITLES: Record<ViewId, { titleKey: string; hintKey: string }> = {
   overview: { titleKey: "view.overview.title", hintKey: "view.overview.hint" },
   architecture: { titleKey: "view.architecture.title", hintKey: "view.architecture.hint" },
+  rules: { titleKey: "view.rules.title", hintKey: "view.rules.hint" },
   explorer: { titleKey: "view.explorer.title", hintKey: "view.explorer.hint" },
   search: { titleKey: "view.search.title", hintKey: "view.search.hint" },
   impact: { titleKey: "view.impact.title", hintKey: "view.impact.hint" },
@@ -101,7 +106,7 @@ const TITLES: Record<ViewId, { titleKey: string; hintKey: string }> = {
 };
 
 export default function App() {
-  const { repositoryId, view, theme, sidebarCollapsed, autoRefresh, autoRefreshSeconds, setRepository, setView, toggleTheme, toggleSidebar, toggleAutoRefresh } =
+  const { repositoryId, view, theme, sidebarCollapsed, sidebarWidth, autoRefresh, autoRefreshSeconds, setRepository, setView, toggleTheme, toggleSidebar, setSidebarWidth, toggleAutoRefresh } =
     useApp();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -119,8 +124,12 @@ export default function App() {
   });
 
   useEffect(() => {
-    if (repositoryId === null && repositories.data && repositories.data.length > 0) {
-      setRepository(repositories.data[0].repository.id);
+    if (!repositories.data) return;
+    const exists = repositories.data.some(
+      (entry) => entry.repository.id === repositoryId,
+    );
+    if (!exists) {
+      setRepository(repositories.data[0]?.repository.id ?? null);
     }
   }, [repositoryId, repositories.data, setRepository]);
 
@@ -207,6 +216,13 @@ export default function App() {
       if (meta && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setPaletteOpen((open) => !open);
+      } else if (meta && event.shiftKey && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        setView("search");
+      } else if (meta && /^[1-9]$/.test(event.key)) {
+        event.preventDefault();
+        const target = NAV[Number(event.key) - 1];
+        if (target) setView(target.id);
       } else if (meta && event.key.toLowerCase() === "b") {
         event.preventDefault();
         toggleSidebar();
@@ -216,15 +232,13 @@ export default function App() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleSidebar]);
+  }, [toggleSidebar, setView]);
 
   return (
     <div className="flex h-full min-h-0 bg-canvas text-ink">
       <aside
-        className={
-          "flex shrink-0 flex-col border-r border-line bg-sidebar transition-[width] duration-200 ease-smooth " +
-          (sidebarCollapsed ? "w-[62px]" : "w-[236px]")
-        }
+        className="flex shrink-0 flex-col border-r border-line bg-sidebar transition-[width] duration-200 ease-smooth"
+        style={{ width: sidebarCollapsed ? 64 : sidebarWidth }}
       >
         <div className={"flex items-center gap-2.5 px-3 py-3 " + (sidebarCollapsed ? "justify-center" : "")}>
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line bg-card">
@@ -263,7 +277,7 @@ export default function App() {
               {sidebarCollapsed ? (
                 <div className="mx-2 my-2 border-t border-line" />
               ) : (
-                <p className="px-2 pb-1 pt-1 text-[10px] font-medium uppercase tracking-[0.1em] text-muted/80">
+                <p className="overline px-2 pb-1 pt-1">
                   {t(group.labelKey)}
                 </p>
               )}
@@ -308,20 +322,47 @@ export default function App() {
         </div>
       </aside>
 
+      {sidebarCollapsed ? null : (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t("sidebar.resize")}
+          title={t("sidebar.resize")}
+          className="group relative z-10 -ml-[3px] -mr-[3px] w-[7px] shrink-0 cursor-col-resize"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            const startX = event.clientX;
+            const startWidth = sidebarWidth;
+            const move = (moveEvent: PointerEvent) =>
+              setSidebarWidth(startWidth + moveEvent.clientX - startX);
+            const stop = () => {
+              window.removeEventListener("pointermove", move);
+              window.removeEventListener("pointerup", stop);
+            };
+            window.addEventListener("pointermove", move);
+            window.addEventListener("pointerup", stop);
+          }}
+        >
+          <span className="absolute inset-y-0 left-[3px] w-px bg-transparent transition-colors group-hover:bg-primary/60" />
+        </div>
+      )}
+
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center gap-3 border-b border-line bg-sidebar/60 px-5 py-2.5">
+        <header className="flex h-16 flex-wrap items-center gap-3 border-b border-line bg-sidebar/60 px-5">
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-[15px] font-semibold leading-tight">{t(TITLES[view].titleKey)}</h1>
+            <h1 className="truncate text-[17px] font-semibold leading-tight tracking-[-0.01em]">
+              {t(TITLES[view].titleKey)}
+            </h1>
             <p className="truncate text-[11.5px] text-muted">
               {current ? t(TITLES[view].hintKey) : t("header.addRepository")}
             </p>
           </div>
           <div className="flex items-center gap-1.5">
             {repositories.data && repositories.data.length > 0 ? (
-              <div className="flex items-center gap-1.5 rounded-md border border-line bg-card px-2 py-1">
+              <div className="flex items-center gap-1.5 rounded-[7px] border border-line bg-card px-2 py-1">
                 <span className="font-mono text-[10px] uppercase tracking-wide text-muted">{t("header.repo")}</span>
                 <select
-                  className="max-w-[190px] bg-transparent text-[12.5px] text-ink outline-none"
+                  className="max-w-[190px] bg-transparent text-[12px] text-ink outline-none"
                   aria-label={t("header.repo")}
                   value={repositoryId ?? ""}
                   onChange={(event) => setRepository(Number(event.target.value))}
@@ -412,7 +453,7 @@ export default function App() {
           </div>
         </main>
 
-        <footer className="flex items-center gap-3 border-t border-line px-5 py-1 text-[10.5px] text-muted">
+        <footer className="flex h-[34px] items-center gap-3 border-t border-line px-5 text-[10.5px] text-muted">
           <span className="flex items-center gap-1.5">
             <span
               className={"h-1.5 w-1.5 rounded-full " + (backendAvailable ? "bg-success" : "bg-danger")}
@@ -447,17 +488,48 @@ export default function App() {
         </footer>
       </div>
 
-      {paletteOpen ? <CommandPalette onClose={() => setPaletteOpen(false)} /> : null}
+      {paletteOpen ? (
+        <CommandPalette
+          onClose={() => setPaletteOpen(false)}
+          repositories={repositories.data ?? []}
+          onReindex={() => void reindex()}
+        />
+      ) : null}
     </div>
   );
 }
 
-/** Ctrl+K: jump to any screen without leaving the keyboard. */
-function CommandPalette({ onClose }: { onClose: () => void }) {
+interface PaletteEntry {
+  id: string;
+  label: string;
+  hint?: string;
+  group: string;
+  icon?: typeof LayoutDashboard;
+  run: () => void;
+}
+
+/** Ctrl+K: one launcher for screens, repositories, files and actions. */
+function CommandPalette({
+  onClose,
+  repositories,
+  onReindex,
+}: {
+  onClose: () => void;
+  repositories: RepositorySummary[];
+  onReindex: () => void;
+}) {
   const view = useApp((state) => state.view);
+  const repositoryId = useApp((state) => state.repositoryId);
   const setView = useApp((state) => state.setView);
+  const setRepository = useApp((state) => state.setRepository);
+  const selectFile = useApp((state) => state.selectFile);
+  const toggleTheme = useApp((state) => state.toggleTheme);
+  const toggleSidebar = useApp((state) => state.toggleSidebar);
+  const toggleAutoRefresh = useApp((state) => state.toggleAutoRefresh);
+  const autoRefresh = useApp((state) => state.autoRefresh);
   const { t } = useI18n();
   const [query, setQuery] = useState("");
+  const [submitted, setSubmitted] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const [cursor, setCursor] = useState(0);
 
@@ -465,21 +537,115 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
     inputRef.current?.focus();
   }, []);
 
-  const matches = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return NAV;
-    return NAV.filter(
-      (item) =>
-        t(item.labelKey).toLowerCase().includes(needle) || item.id.includes(needle),
-    );
-  }, [query, t]);
+  // File results are searched after a short pause, never on every keystroke.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSubmitted(query.trim()), 180);
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
-  const active = Math.min(cursor, Math.max(0, matches.length - 1));
+  const files = useQuery({
+    queryKey: ["palette-files", repositoryId, submitted],
+    queryFn: () => api.search(repositoryId!, submitted, 8),
+    enabled: repositoryId !== null && submitted.length >= 2,
+  });
 
-  function choose(id: ViewId) {
-    setView(id);
-    onClose();
+  const entries: PaletteEntry[] = [];
+  for (const item of NAV) {
+    entries.push({
+      id: "nav:" + item.id,
+      label: t(item.labelKey),
+      group: t("palette.screens"),
+      icon: item.icon,
+      run: () => {
+        setView(item.id);
+        onClose();
+      },
+    });
   }
+  for (const repository of repositories) {
+    entries.push({
+      id: "repo:" + repository.repository.id,
+      label: repository.repository.name,
+      hint: repository.repository.root,
+      group: t("palette.repositories"),
+      run: () => {
+        setRepository(repository.repository.id);
+        onClose();
+      },
+    });
+  }
+  if (repositoryId !== null) {
+    for (const hit of files.data?.hits ?? []) {
+      entries.push({
+        id: "file:" + hit.kind + hit.path + hit.name,
+        label: hit.name,
+        hint: hit.path,
+        group: t("palette.files"),
+        run: () => {
+          selectFile(hit.path);
+          setView("explorer");
+          onClose();
+        },
+      });
+    }
+  }
+  entries.push({
+    id: "action:theme",
+    label: t("palette.toggleTheme"),
+    group: t("palette.actions"),
+    run: () => {
+      toggleTheme();
+      onClose();
+    },
+  });
+  entries.push({
+    id: "action:sidebar",
+    label: t("palette.toggleSidebar"),
+    group: t("palette.actions"),
+    run: () => {
+      toggleSidebar();
+      onClose();
+    },
+  });
+  entries.push({
+    id: "action:auto",
+    label: t(autoRefresh ? "palette.autoOff" : "palette.autoOn"),
+    group: t("palette.actions"),
+    run: () => {
+      toggleAutoRefresh();
+      onClose();
+    },
+  });
+  if (repositoryId !== null) {
+    entries.push({
+      id: "action:reindex",
+      label: t("palette.reindex"),
+      group: t("palette.actions"),
+      run: () => {
+        onReindex();
+        onClose();
+      },
+    });
+  }
+  entries.push({
+    id: "action:settings",
+    label: t("palette.openSettings"),
+    group: t("palette.actions"),
+    run: () => {
+      setView("settings");
+      onClose();
+    },
+  });
+
+  const needle = query.trim().toLowerCase();
+  const matches = needle
+    ? entries.filter((entry) =>
+        (entry.label + " " + (entry.hint ?? "") + " " + entry.group)
+          .toLowerCase()
+          .includes(needle),
+      )
+    : entries;
+  const active = Math.min(cursor, Math.max(0, matches.length - 1));
 
   return (
     <div
@@ -487,16 +653,16 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
       onMouseDown={onClose}
     >
       <div
-        className="w-full max-w-md overflow-hidden rounded-lg border border-line bg-card animate-fade-up"
+        className="w-full max-w-lg overflow-hidden rounded-[9px] border border-line bg-card animate-fade-up"
         style={{ boxShadow: "0 18px 48px hsl(220 40% 4% / 0.35)" }}
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <div className="flex items-center gap-2 border-b border-line px-3 py-2">
+        <div className="flex items-center gap-2 border-b border-line px-3 py-2.5">
           <Search className="h-3.5 w-3.5 text-muted" />
           <input
             ref={inputRef}
             className="w-full bg-transparent text-[13px] text-ink outline-none placeholder:text-muted"
-            placeholder={t("palette.placeholder")}
+            placeholder={t("palette.placeholderLong")}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -510,34 +676,56 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
                 event.preventDefault();
                 setCursor((value) => (value - 1 + matches.length) % Math.max(1, matches.length));
               } else if (event.key === "Enter" && matches[active]) {
-                choose(matches[active].id);
+                matches[active].run();
               }
             }}
           />
+          <span className="kbd">Esc</span>
         </div>
-        <ul className="max-h-72 overflow-y-auto p-1.5">
+        <ul className="max-h-[60vh] overflow-y-auto p-1.5">
           {matches.length === 0 ? (
             <li className="px-2 py-3 text-[11.5px] text-muted">{t("palette.noMatch")}</li>
           ) : (
-            matches.map((item, index) => {
-              const Icon = item.icon;
+            matches.map((entry, index) => {
+              const Icon = entry.icon;
+              const header = index === 0 || matches[index - 1].group !== entry.group;
               return (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    onMouseEnter={() => setCursor(index)}
-                    onClick={() => choose(item.id)}
-                    className={
-                      "flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[13px] transition-colors " +
-                      (index === active ? "bg-canvas text-ink" : "text-muted hover:bg-canvas/60")
-                    }
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    <span className="flex-1 truncate">{t(item.labelKey)}</span>
-                    {item.id === view ? <span className="font-mono text-[10px] text-muted">{t("palette.current")}</span> : null}
-                    {index === active ? <CornerDownLeft className="h-3 w-3 text-muted" /> : null}
-                  </button>
-                </li>
+                <Fragment key={entry.id}>
+                  {header ? (
+                    <li className="overline px-2 pb-1 pt-2">{entry.group}</li>
+                  ) : null}
+                  <li>
+                    <button
+                      type="button"
+                      onMouseEnter={() => setCursor(index)}
+                      onClick={entry.run}
+                      className={
+                        "flex w-full items-center gap-2.5 rounded-[6px] px-2 py-1.5 text-left text-[13px] transition-colors " +
+                        (index === active ? "bg-elevated text-ink" : "text-muted hover:bg-elevated/60")
+                      }
+                    >
+                      <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                        {Icon ? (
+                          <Icon className="h-3.5 w-3.5" />
+                        ) : (
+                          <span className="h-1.5 w-1.5 rounded-full bg-muted/60" />
+                        )}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate">{entry.label}</span>
+                        {entry.hint ? (
+                          <span className="block truncate font-mono text-[10px] text-muted/70">
+                            {entry.hint}
+                          </span>
+                        ) : null}
+                      </span>
+                      {entry.id === "nav:" + view ? (
+                        <span className="font-mono text-[10px] text-muted">{t("palette.current")}</span>
+                      ) : null}
+                      {index === active ? <CornerDownLeft className="h-3 w-3 text-muted" /> : null}
+                    </button>
+                  </li>
+                </Fragment>
               );
             })
           )}
@@ -558,6 +746,8 @@ function RepositoryView({ view }: { view: ViewId }) {
       return <Overview repositoryId={repositoryId} />;
     case "architecture":
       return <Architecture repositoryId={repositoryId} />;
+    case "rules":
+      return <ArchitectureRules repositoryId={repositoryId} />;
     case "explorer":
       return <Explorer repositoryId={repositoryId} />;
     case "search":

@@ -1,3 +1,113 @@
+# CodeCursor 0.6.0
+
+The Software Intelligence foundation: one repository knowledge model, with architecture governance, change
+intelligence, incident investigation, data-flow detection and architectural drift built on top of it. This is a
+verified increment of the full 0.6.0 program - the engines, the service layer and the CLI are implemented and tested,
+while some screens and the AI investigation layer remain specified and documented for a follow-up.
+
+## Unified intelligence model (schema v4)
+
+A new `semantic_relationships` table records typed relationships between the entities that already exist - files,
+symbols and external packages - with detection method, source path and line range, analyzer version, resolution
+status and a categorical confidence (`DIRECT`, `PARSED`, `INFERRED`, `OBSERVED`, `UNKNOWN`). Rows are derived from
+stored imports and symbols inside the snapshot transaction, keep their `first_seen` across reindexing and disappear
+when their evidence does. The migration is additive; existing repositories, workspaces, settings, conversations and
+history are preserved.
+
+## Architecture Constitution
+
+`.codecursor/architecture.toml` defines layers (glob patterns) and rules: forbidden and allowed dependencies, layer
+direction, cycle prohibition, restricted external packages, fan-in/fan-out limits, protected modules and path
+exclusions, each with its own severity. The Rust engine validates the document (unknown rule types and layer
+references are errors with TOML line numbers) and evaluates it deterministically, reporting every violation with its
+concrete evidence path and a documented compliance formula. The new **Architecture rules** screen edits and evaluates
+the policy; `codecursor architecture-check` runs the same engine for CI and exits 1 on error-severity violations.
+
+## Change Radar and coverage import
+
+`codecursor change-impact` analyses uncommitted, staged or revision-range changes: direct and indirect dependents by
+depth, affected files with their origin, cycles, architecture violations touching the change, historical churn and
+candidate tests, all from real evidence. The impact classification is deterministic and documented, and the result is
+called potential change impact - not a defect prediction. `codecursor coverage-import` reads LCOV and Cobertura
+reports (the XML subset parser validates structure and is bounded; no new dependency) and remaps paths onto the index.
+
+## Incident Mode
+
+`codecursor investigate <repo> <trace-file>` parses Rust, Python, JavaScript/TypeScript, Java, Go and .NET traces,
+resolves frames by exact or unique suffix path, finds the containing symbol, adds bounded source context, direct
+dependencies and dependents, ownership, churn and candidate tests. Every statement is labelled FACT, CORRELATION or
+HYPOTHESIS; ambiguous and unresolved frames are reported with the reason.
+
+## Data Flow
+
+`codecursor flow <repo> [path]` recognises Express/Fastify route calls, FastAPI/Flask decorators and fetch/axios client
+references in indexed source, links clients to endpoints only on a literal path match, and reports its limitations.
+It is static syntax recognition, not a runtime claim.
+
+## Architecture Drift
+
+`codecursor drift <repo> [from] [to]` compares stored time-lapse frames - real reconstructed commits - into a metric
+timeline (files, edges, cycles, members, health, density, fan extremes, policy compliance) and a detailed comparison
+with edge deltas, newly introduced and removed cycles and new/resolved violations. No second snapshot store is added.
+
+## Desktop
+
+The shell now opens maximized (never fullscreen) and disables overscroll and scroll chaining in every pane. The
+Architecture rules screen is the thirteenth screen and the command contract is 38 commands.
+
+## Verification
+
+209 Rust tests pass, clippy is clean, formatting is clean; the frontend type check, production bundle, command
+contract (38/38/38), i18n parity (601 keys per language) and theme parity (15 tokens) pass; the Windows x64 installer
+is built with a SHA-256 checksum.
+
+## Deferred (documented in `docs/v0.6.0/`)
+
+The Data Flow, Incident Mode and Drift screens, saved local investigations, the visual rule builder, Code
+Archaeology and the AI investigation layer are specified but not implemented in this build. No placeholder screen or
+fabricated data stands in for them.
+
+# CodeCursor 0.5.0
+
+A full interface overhaul. The same twelve screens and the same 35-command contract, rebuilt on one design system so
+the product reads like a professional IDE companion instead of a collection of panels. No backend behaviour changed.
+
+## Design foundation
+
+A layered surface palette (canvas, surface, raised, elevated) now drives both themes from one set of HSL tokens, with
+Geist-first typography, denser 34 px controls, consistent radii and real pressed states. `ui/scripts/check-theme.mjs`
+guards token parity between dark and light.
+
+## The shell
+
+- **Command palette (`Ctrl+K`)**: jump to a screen, switch repository, search files or run an action from one list.
+- **Keyboard first**: `Ctrl+1..9` for screens, `Ctrl+Shift+F` for search, `Ctrl+B` for the sidebar, `F` to fit the
+  architecture graph, `Esc` to dismiss. Settings lists them all.
+- **Workspace persistence**: the repository, screen, sidebar width, theme and auto-refresh setting survive a restart.
+- The sidebar is resizable (220-320 px) and collapses to 64 px.
+
+## Every screen, refined
+
+- **Overview** rows drill into Explorer with the matching filter pre-applied.
+- **Architecture** fills its inspector with graph facts when nothing is selected.
+- **Quality** is a report: score band, severity distribution, fix-first recommendations, a grouped rule catalogue and
+  a severity-sorted findings table.
+- **Impact** centres the file under analysis and turns the blast radius into a walkable depth tree, with deletion,
+  bulk deletion and rename simulations in tabs.
+- **Time-lapse** is a commit timeline with date filters, an activity chart (files, edges, health) and a frame
+  inspector.
+- **Ownership** pairs its per-file table with a contributor chart, risk and coverage lists, and shared-ownership bars.
+- **Assistant** is a workspace: conversation rail, message cards, source references and code snippets highlighted
+  through Monaco's tokenizer.
+- **Documentation** is a reader with grouped navigation, search, breadcrumbs, related files and previous/next.
+- **Search** groups results by kind and is fully keyboard navigable; **Git** leads with a commit table and a clearer
+  comparison inspector; **Explorer** has a sticky file header, inspector tabs and a framed Monaco source view.
+
+## Verification
+
+Type check, production bundle, command contract (35/35/35), i18n parity (560 keys per language), theme parity and the
+167-test Rust workspace suite all pass. The installer is rebuilt and checksummed in `dist/`.
+
 # CodeCursor 0.4.0
 
 Enterprise-grade depth across indexing, git intelligence, analysis and automation, without changing the shape of

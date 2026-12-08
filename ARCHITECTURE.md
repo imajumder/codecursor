@@ -17,6 +17,7 @@ same service layer.
 | `codecursor-search` | Query parsing (kind:, lang:, path:) and ranking on top of the storage search |
 | `codecursor-gitintel` | Git history extraction through the git CLI, with filtering by revision, author and date, and commit-to-commit file diffs |
 | `codecursor-quality` | Rule definitions and evaluation, health score |
+| `codecursor-architecture` | Architecture Constitution: policy model, TOML validation with line diagnostics and deterministic rule evaluation |
 | `codecursor-indexer` | Orchestrates a full run: scan, parse (with a content-hash cache), resolve, graph, git, quality, persist, report |
 | `codecursor-ai` | HTTP transport, provider configuration, grounded context bundle and offline answers |
 | `codecursor-app` | Service layer: every query the UI and the CLI need, plus ownership, commit diffs, check baselines, exports, alerts and workspace settings |
@@ -53,7 +54,7 @@ The pipeline is cancellable through `CancellationToken`, and a failed run is rec
 
 ## Data model
 
-SQLite schema version 3:
+SQLite schema version 4:
 
 - `repositories` - one row per folder, keyed by a normalised root path
 - `index_runs` - one row per run with stage counters, duration, health score, reused file count, status and error
@@ -72,9 +73,13 @@ SQLite schema version 3:
 - `parse_cache` - the analysis of each file keyed by content hash, so unchanged files are never parsed twice
 - `check_baselines` - a stored quality baseline per repository for `codecursor check`
 - `watchlist`, `watchlist_state` - watched paths and thresholds, plus the last value so an alert fires on a crossing
+- `semantic_relationships` - typed edges between existing entities (files, symbols, packages) with the evidence that
+  established each one: detection method, path and line range, analyzer version, resolution status, categorical
+  confidence and first/last observation timestamps
 
-Migration 2 adds the history tables and migration 3 adds the workspace, settings, cache, baseline and watchlist
-tables plus the run health columns; a database written by an earlier version is upgraded in place on open.
+Migration 2 adds the history tables, migration 3 adds the workspace, settings, cache, baseline and watchlist tables
+plus the run health columns, and migration 4 adds the semantic relationship layer; a database written by an earlier
+version is upgraded in place on open.
 
 Every read the UI performs is expressed as a query in `codecursor-storage/src/read.rs`; there is no second source of
 truth and no mock data path.
@@ -160,13 +165,16 @@ keeps the documented behaviour:
 
 ## Frontend
 
-The React application is a single page with twelve views behind a collapsible sidebar. TanStack Query owns server
-state, Zustand owns the theme, the sidebar state, the auto-refresh interval, the selected repository, view and file.
+The React application is a single page with thirteen views behind a resizable sidebar (220-320 px, collapsible to 64 px).
+TanStack Query owns server state; Zustand owns the theme, the sidebar state and width, the auto-refresh interval, the
+selected repository, view and file, and the Explorer filters, persisting the workspace selections to local storage.
+A command palette (`Ctrl+K`) launches screens, repositories, files and actions, and `Ctrl+1..9`, `Ctrl+Shift+F`,
+`Ctrl+B`, `F` and `Esc` cover the rest of the keyboard flow.
 Architecture renders with Cytoscape in three layouts (force directed *Nerve*, concentric *Rings*, layered *Flow*),
 charts use ECharts and the source viewer uses Monaco, bundled from the local `monaco-editor` package with its worker
 so file viewing works offline (the default `@monaco-editor/react` behaviour would fetch it from a CDN). Vendor
 libraries are split into separate chunks (monaco, graph, charts, react), leaving the application entry at roughly
-166 kB. Every command the UI calls is declared in `ui/src/api.ts` with the exact shape the Rust side serialises; when
+227 kB. Every command the UI calls is declared in `ui/src/api.ts` with the exact shape the Rust side serialises; when
 the Tauri bridge is missing (for example a plain browser tab) the UI shows a backend notice instead of substituting
 sample data.
 
@@ -177,13 +185,16 @@ resource drifts from the English key set. Rust messages are deliberately not tra
 ## Design system
 
 Colour, radius and motion are expressed once, as CSS custom properties holding bare HSL triples
-(`--canvas: 220 22% 7%`). Tailwind maps them to semantic utilities (`bg-canvas`, `text-muted`, `border-line`), and
+(`--canvas: 230 3% 7%`). Tailwind maps them to semantic utilities (`bg-canvas`, `text-muted`, `border-line`), and
 `ui/src/theme.ts` converts the same triples to `rgb()`/`rgba()` for canvas renderers, because ECharts and Cytoscape
 cannot resolve `var()` inside a colour string. A light palette is selected by `[data-theme="light"]` on the root
-element, which is why both themes keep identical layout, contrast ratios and chart series colours.
+element, which is why both themes keep identical layout, contrast ratios and chart series colours;
+`ui/scripts/check-theme.mjs` fails when a token exists in only one theme.
 
-Surfaces are flat: 1 px borders, no gradients, no shadows larger than one pixel of separation. Motion is limited to a
-short fade-and-rise when a view changes, 150-200 ms colour transitions on hover, and an animated camera move in the
-graph. Density is deliberate (11 px uppercase eyebrows, monospace numerals, tabular figures) so that counters, paths
-and line numbers line up across panels.
+There are four surface levels (canvas, surface, raised, elevated) plus line, ink, muted and the semantic accents.
+Surfaces are flat: 1 px borders, no gradients, no shadows larger than a few pixels of separation. Motion is limited to
+a short fade-and-rise when a view changes, 150-200 ms colour transitions on hover, and an animated camera move in the
+graph, all disabled by `prefers-reduced-motion`. Density is deliberate (11 px sentence-case eyebrows, a 10 px
+uppercase overline reserved for navigation groups, monospace numerals, tabular figures) so that counters, paths and
+line numbers line up across panels.
 

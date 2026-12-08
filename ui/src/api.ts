@@ -255,6 +255,73 @@ export interface QualityView {
   rules: RuleDefinition[];
 }
 
+export interface ArchitectureDiagnostic {
+  severity: string;
+  message: string;
+  line: number | null;
+}
+
+export interface ArchitectureLayer {
+  id: string;
+  name: string | null;
+  patterns: string[];
+}
+
+export interface ArchitectureRule {
+  id: string;
+  name: string;
+  type: string;
+  from: string[];
+  to: string[];
+  paths: string[];
+  max: number | null;
+  severity: string;
+  reason: string | null;
+}
+
+export interface ArchitecturePolicy {
+  architecture: { version: number; enforce_layers: boolean; forbid_cycles: boolean };
+  layers: ArchitectureLayer[];
+  rules: ArchitectureRule[];
+}
+
+export interface ArchitecturePolicyView {
+  path: string;
+  exists: boolean;
+  text: string;
+  valid: boolean;
+  diagnostics: ArchitectureDiagnostic[];
+  policy: ArchitecturePolicy | null;
+}
+
+export interface ArchitectureViolation {
+  rule_id: string;
+  rule_name: string;
+  rule_kind: string;
+  severity: string;
+  message: string;
+  source: string;
+  target: string;
+  path: string[];
+}
+
+export interface ArchitectureComplianceReport {
+  total_rules: number;
+  evaluated_rules: number;
+  compliance: number;
+  counts: { errors: number; warnings: number; infos: number };
+  violations: ArchitectureViolation[];
+  layers: { id: string; name: string; files: number }[];
+}
+
+export interface ArchitectureCheckView {
+  policy: ArchitecturePolicyView;
+  files: number;
+  edges: number;
+  external: number;
+  report: ArchitectureComplianceReport;
+}
+
 export interface CommitRecord {
   id: number;
   sha: string;
@@ -633,6 +700,12 @@ export const api = {
   saveWatchlist: (repositoryId: number, entries: WatchlistInput[]) =>
     invoke<void>("save_watchlist", { repositoryId, entries }),
   quality: (repositoryId: number) => invoke<QualityView>("repository_quality", { repositoryId }),
+  architecturePolicy: (repositoryId: number) =>
+    invoke<ArchitecturePolicyView>("architecture_policy", { repositoryId }),
+  saveArchitecturePolicy: (repositoryId: number, text: string) =>
+    invoke<ArchitecturePolicyView>("save_architecture_policy", { repositoryId, text }),
+  architectureCheck: (repositoryId: number) =>
+    invoke<ArchitectureCheckView>("architecture_check", { repositoryId }),
   git: (repositoryId: number, limit: number) =>
     invoke<GitView>("repository_git", { repositoryId, limit }),
   ask: (repositoryId: number, question: string) =>

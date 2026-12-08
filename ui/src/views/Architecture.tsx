@@ -44,6 +44,19 @@ export default function Architecture({ repositoryId }: { repositoryId: number })
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cyRef = useRef<Core | null>(null);
 
+  // F fits the graph, matching the toolbar button, unless a field has focus.
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key.toLowerCase() !== "f" || event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      event.preventDefault();
+      cyRef.current?.fit(undefined, 50);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const query = useQuery({
     queryKey: ["architecture", repositoryId, maxNodes],
     queryFn: () => api.architecture(repositoryId, maxNodes),
@@ -71,6 +84,36 @@ export default function Architecture({ repositoryId }: { repositoryId: number })
     const set = new Set<string>();
     for (const node of data?.snapshot.nodes ?? []) set.add(node.language);
     return Array.from(set).sort();
+  }, [data]);
+
+  // Graph-level facts for the empty inspector: connected components, isolated
+  // files, cycle membership and the most connected files.
+  const insights = useMemo(() => {
+    const nodes = data?.snapshot.nodes ?? [];
+    const parent = new Map<string, string>();
+    for (const node of nodes) parent.set(node.id, node.id);
+    const find = (value: string): string => {
+      let current = value;
+      while (parent.get(current) !== current) current = parent.get(current)!;
+      return current;
+    };
+    for (const edge of data?.snapshot.edges ?? []) {
+      if (!parent.has(edge.source) || !parent.has(edge.target)) continue;
+      const left = find(edge.source);
+      const right = find(edge.target);
+      if (left !== right) parent.set(left, right);
+    }
+    const components = new Set(nodes.map((node) => find(node.id))).size;
+    const top = [...nodes]
+      .sort(
+        (left, right) =>
+          right.in_degree + right.out_degree - (left.in_degree + left.out_degree) ||
+          left.id.localeCompare(right.id),
+      )
+      .slice(0, 6);
+    const isolated = nodes.filter((node) => node.in_degree === 0 && node.out_degree === 0).length;
+    const cycleMembers = new Set(data?.cycles.flatMap((cycle) => cycle.files) ?? []).size;
+    return { components, top, isolated, cycleMembers };
   }, [data]);
 
   const elements = useMemo<ElementDefinition[]>(() => {
@@ -634,9 +677,48 @@ export default function Architecture({ repositoryId }: { repositoryId: number })
                 </div>
               </div>
             ) : (
-              <p className="text-[11.5px] leading-relaxed text-muted">
-                {t("architecture.nothingSelectedHint")}
-              </p>
+              <div className="flex flex-col gap-3">
+                <p className="text-[11.5px] leading-relaxed text-muted">
+                  {t("architecture.nothingSelectedHint")}
+                </p>
+                <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+                  {[
+                    [t("architecture.components"), insights.components],
+                    [t("architecture.isolated"), insights.isolated],
+                    [t("architecture.cycleMembers"), insights.cycleMembers],
+                    [t("architecture.edgesShort"), data.snapshot.edges.length],
+                  ].map(([label, value]) => (
+                    <div
+                      key={String(label)}
+                      className="rounded border border-line bg-canvas/60 px-2 py-1.5"
+                    >
+                      <p className="text-[9.5px] uppercase tracking-wide text-muted">{label}</p>
+                      <p className="tabular-nums text-ink">{value}</p>
+                    </div>
+                  ))}
+                </div>
+                <div>
+                  <p className="eyebrow mb-1">{t("architecture.mostConnected")}</p>
+                  <ul className="flex flex-col gap-0.5">
+                    {insights.top.map((node) => (
+                      <li key={node.id}>
+                        <button
+                          type="button"
+                          className="flex w-full items-center gap-1 truncate rounded px-1 py-0.5 text-left font-mono text-[11px] text-muted transition-colors hover:bg-canvas hover:text-ink"
+                          onClick={() => focusNode(node.id)}
+                          title={node.id}
+                        >
+                          <ArrowRight className="h-3 w-3 shrink-0" />
+                          <span className="truncate">{node.id}</span>
+                          <span className="ml-auto shrink-0 text-[10px]">
+                            {node.in_degree}/{node.out_degree}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
             )}
           </Section>
 

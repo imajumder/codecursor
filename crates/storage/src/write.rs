@@ -81,6 +81,16 @@ impl Database {
         repository_id: i64,
         payload: &IndexPayload,
     ) -> Result<StoredIndexSummary> {
+        self.store_index_with_run(repository_id, None, payload)
+    }
+
+    /// Store one snapshot and attribute its semantic relationships to a run.
+    pub fn store_index_with_run(
+        &self,
+        repository_id: i64,
+        run_id: Option<i64>,
+        payload: &IndexPayload,
+    ) -> Result<StoredIndexSummary> {
         let transaction = self.connection.transaction()?;
         let connection = transaction.connection();
 
@@ -232,6 +242,7 @@ impl Database {
             )?;
         }
 
+        Self::refresh_relationships_in(connection, repository_id, run_id)?;
         transaction.commit()?;
         Ok(StoredIndexSummary {
             files: payload.files.len(),
@@ -240,6 +251,138 @@ impl Database {
             edges: edge_count,
             findings: finding_count,
         })
+    }
+
+    /// Rebuild the semantic relationship layer from the snapshot rows that were
+    /// just written. Existing relationships keep their `first_seen`; rows that
+    /// the new snapshot no longer supports are removed.
+    fn refresh_relationships_in(
+        connection: &codecursor_sqlite::Connection,
+        repository_id: i64,
+        run_id: Option<i64>,
+    ) -> Result<usize> {
+        let now: String = connection
+            .query_all("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", &[], |row| {
+                row.text(0)
+            })?
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        if now.is_empty() {
+            return Ok(0);
+        }
+        let run = match run_id {
+            Some(value) => Value::Integer(value),
+            None => Value::Null,
+        };
+
+        // File-level imports: a resolved import targets another indexed file;
+        // an external import consumes a package; anything else stays unresolved
+        // and is recorded as an attempt, never as a claimed target.
+        connection.execute(
+            "INSERT INTO semantic_relationships (
+                 repository_id, run_id, source_kind, source_ref, target_kind, target_ref,
+                 relation, detection, source_path, start_line, end_line, analyzer,
+                 analyzer_version, first_seen, last_seen, resolution, confidence)
+             SELECT ?1, ?2, 'file', source.path,
+                    CASE WHEN i.target_file_id IS NOT NULL THEN 'file'
+                         WHEN i.status = 'external' THEN 'external'
+                         ELSE 'unresolved' END,
+                    CASE WHEN i.target_file_id IS NOT NULL THEN target.path
+                         ELSE COALESCE(i.package, i.specifier) END,
+                    CASE WHEN i.target_file_id IS NOT NULL THEN 'imports'
+                         WHEN i.status = 'external' THEN 'consumes'
+                         ELSE 'imports' END,
+                    CASE WHEN i.target_file_id IS NOT NULL THEN 'resolved-import'
+                         WHEN i.status = 'external' THEN 'external-import'
+                         ELSE 'unresolved-import' END,
+                    source.path, i.line, i.line, 'import-analyzer', '1',
+                    ?3, ?3, i.status,
+                    CASE WHEN i.target_file_id IS NOT NULL OR i.status = 'external'
+                         THEN 'PARSED' ELSE 'UNKNOWN' END
+             FROM imports i
+             JOIN files source ON source.id = i.file_id
+             LEFT JOIN files target ON target.id = i.target_file_id
+             WHERE i.repository_id = ?1
+             ON CONFLICT(repository_id, source_kind, source_ref, target_kind, target_ref,
+                         relation, source_path, start_line)
+             DO UPDATE SET last_seen = excluded.last_seen, run_id = excluded.run_id,
+                           resolution = excluded.resolution, confidence = excluded.confidence",
+            &[Value::Integer(repository_id), run, Value::Text(now.clone())],
+        )?;
+
+        // A file contains its symbols. The symbol row stays the entity; this is
+        // only the typed edge from its file.
+        connection.execute(
+            "INSERT INTO semantic_relationships (
+                 repository_id, run_id, source_kind, source_ref, target_kind, target_ref,
+                 relation, detection, source_path, start_line, end_line, analyzer,
+                 analyzer_version, first_seen, last_seen, resolution, confidence)
+             SELECT ?1, ?2, 'file', f.path, 'symbol', s.qualified_name, 'contains',
+                    'parser-symbol', f.path, s.line_start, s.line_end, 'symbol-analyzer', '1',
+                    ?3, ?3, 'resolved', 'PARSED'
+             FROM symbols s
+             JOIN files f ON f.id = s.file_id
+             WHERE s.repository_id = ?1
+             ON CONFLICT(repository_id, source_kind, source_ref, target_kind, target_ref,
+                         relation, source_path, start_line)
+             DO UPDATE SET last_seen = excluded.last_seen, run_id = excluded.run_id",
+            &[
+                Value::Integer(repository_id),
+                match run_id {
+                    Some(value) => Value::Integer(value),
+                    None => Value::Null,
+                },
+                Value::Text(now.clone()),
+            ],
+        )?;
+
+        // Retention is decided by the current source rows, not by timestamps:
+        // a relationship survives only while the import or symbol behind it
+        // still exists with the same target and line.
+        connection.execute(
+            "DELETE FROM semantic_relationships
+             WHERE repository_id = ?1 AND relation IN ('imports', 'consumes')
+               AND NOT EXISTS (
+                 SELECT 1 FROM imports i
+                 JOIN files source ON source.id = i.file_id
+                 LEFT JOIN files target ON target.id = i.target_file_id
+                 WHERE i.repository_id = ?1
+                   AND source.path = semantic_relationships.source_ref
+                   AND i.line = semantic_relationships.start_line
+                   AND (
+                     (semantic_relationships.target_kind = 'file'
+                        AND target.path = semantic_relationships.target_ref)
+                     OR (semantic_relationships.target_kind = 'external'
+                        AND i.status = 'external'
+                        AND COALESCE(i.package, i.specifier) = semantic_relationships.target_ref)
+                     OR (semantic_relationships.target_kind = 'unresolved'
+                        AND i.target_file_id IS NULL
+                        AND i.status <> 'external'
+                        AND i.specifier = semantic_relationships.target_ref)
+                   )
+               )",
+            &[Value::Integer(repository_id)],
+        )?;
+        connection.execute(
+            "DELETE FROM semantic_relationships
+             WHERE repository_id = ?1 AND relation = 'contains'
+               AND NOT EXISTS (
+                 SELECT 1 FROM symbols s
+                 JOIN files f ON f.id = s.file_id
+                 WHERE s.repository_id = ?1
+                   AND f.path = semantic_relationships.source_ref
+                   AND s.qualified_name = semantic_relationships.target_ref
+                   AND s.line_start = semantic_relationships.start_line
+               )",
+            &[Value::Integer(repository_id)],
+        )?;
+
+        let total = connection.query_scalar_i64(
+            "SELECT COUNT(*) FROM semantic_relationships WHERE repository_id = ?1",
+            &[Value::Integer(repository_id)],
+        )?;
+        Ok(total as usize)
     }
 
     fn store_findings_in(

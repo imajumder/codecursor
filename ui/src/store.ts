@@ -3,6 +3,7 @@ import { create } from "zustand";
 export type ViewId =
   | "overview"
   | "architecture"
+  | "rules"
   | "explorer"
   | "search"
   | "impact"
@@ -18,8 +19,43 @@ export type Theme = "dark" | "light";
 
 const THEME_KEY = "codecursor.theme";
 const SIDEBAR_KEY = "codecursor.sidebar.collapsed";
+const SIDEBAR_WIDTH_KEY = "codecursor.sidebar.width";
 const AUTO_REFRESH_KEY = "codecursor.autorefresh";
 const AUTO_REFRESH_SECONDS_KEY = "codecursor.autorefresh.seconds";
+const REPOSITORY_KEY = "codecursor.repository";
+const VIEW_KEY = "codecursor.view";
+
+const VIEW_IDS: ViewId[] = [
+  "overview",
+  "architecture",
+  "rules",
+  "quality",
+  "impact",
+  "history",
+  "ownership",
+  "explorer",
+  "search",
+  "git",
+  "assistant",
+  "docs",
+  "settings",
+];
+
+function clamp(value: number, minimum: number, maximum: number): number {
+  return Math.min(maximum, Math.max(minimum, Math.round(value)));
+}
+
+function initialRepository(): number | null {
+  const stored = readStorage(REPOSITORY_KEY);
+  if (!stored) return null;
+  const value = Number(stored);
+  return Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function initialView(): ViewId {
+  const stored = readStorage(VIEW_KEY);
+  return VIEW_IDS.includes(stored as ViewId) ? (stored as ViewId) : "overview";
+}
 
 function readStorage(key: string): string | null {
   try {
@@ -62,8 +98,11 @@ interface AppState {
   depth: number;
   theme: Theme;
   sidebarCollapsed: boolean;
+  sidebarWidth: number;
   autoRefresh: boolean;
   autoRefreshSeconds: number;
+  explorerLanguage: string | null;
+  explorerParseStatus: string | null;
   setRepository: (repositoryId: number | null) => void;
   setView: (view: ViewId) => void;
   selectFile: (path: string | null) => void;
@@ -71,21 +110,37 @@ interface AppState {
   setTheme: (theme: Theme) => void;
   toggleTheme: () => void;
   toggleSidebar: () => void;
+  setSidebarWidth: (width: number) => void;
   toggleAutoRefresh: () => void;
   setAutoRefreshSeconds: (seconds: number) => void;
+  setExplorerLanguage: (language: string | null) => void;
+  setExplorerParseStatus: (status: string | null) => void;
 }
 
 export const useApp = create<AppState>((set, get) => ({
-  repositoryId: null,
-  view: "overview",
+  repositoryId: initialRepository(),
+  view: initialView(),
   selectedFile: null,
   depth: 3,
   theme: startTheme,
   sidebarCollapsed: readStorage(SIDEBAR_KEY) === "1",
+  sidebarWidth: clamp(Number(readStorage(SIDEBAR_WIDTH_KEY) ?? "256") || 256, 220, 320),
   autoRefresh: readStorage(AUTO_REFRESH_KEY) === "1",
   autoRefreshSeconds: Number(readStorage(AUTO_REFRESH_SECONDS_KEY) ?? "15") || 15,
-  setRepository: (repositoryId) => set({ repositoryId, selectedFile: null }),
-  setView: (view) => set({ view }),
+  explorerLanguage: null,
+  explorerParseStatus: null,
+  setRepository: (repositoryId) => {
+    if (repositoryId === null) {
+      writeStorage(REPOSITORY_KEY, "");
+    } else {
+      writeStorage(REPOSITORY_KEY, String(repositoryId));
+    }
+    set({ repositoryId, selectedFile: null });
+  },
+  setView: (view) => {
+    writeStorage(VIEW_KEY, view);
+    set({ view });
+  },
   selectFile: (path) => set({ selectedFile: path }),
   setDepth: (depth) => set({ depth }),
   setTheme: (theme) => {
@@ -100,6 +155,11 @@ export const useApp = create<AppState>((set, get) => ({
       writeStorage(SIDEBAR_KEY, collapsed ? "1" : "0");
       return { sidebarCollapsed: collapsed };
     }),
+  setSidebarWidth: (width) => {
+    const value = clamp(width, 220, 320);
+    writeStorage(SIDEBAR_WIDTH_KEY, String(value));
+    set({ sidebarWidth: value });
+  },
   toggleAutoRefresh: () =>
     set((state) => {
       const enabled = !state.autoRefresh;
@@ -111,4 +171,6 @@ export const useApp = create<AppState>((set, get) => ({
     writeStorage(AUTO_REFRESH_SECONDS_KEY, String(value));
     set({ autoRefreshSeconds: value });
   },
+  setExplorerLanguage: (explorerLanguage) => set({ explorerLanguage }),
+  setExplorerParseStatus: (explorerParseStatus) => set({ explorerParseStatus }),
 }));

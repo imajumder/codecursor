@@ -5,6 +5,99 @@ semantic versioning.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
+### Added
+
+- Semantic relationship layer (schema v4): typed relationships between existing files, symbols and external
+  packages, each with detection method, source path and line range, analyzer version, resolution status and a
+  categorical confidence (`DIRECT`, `PARSED`, `INFERRED`, `OBSERVED`, `UNKNOWN`). Relationships are derived from the
+  stored imports and symbols inside the snapshot transaction, attributed to the index run, keep their `first_seen`
+  across reindexing and are removed when their source evidence disappears. No entity is duplicated and no
+  relationship is fabricated.
+- `AppService::relationships` exposes bounded, filtered relationship queries to the desktop, CLI and tests.
+- Architecture Constitution: a versioned `.codecursor/architecture.toml` policy with layers and rules
+  (`forbidden_dependency`, `allowed_dependency`, `layer_direction`, `forbid_cycles`, `restricted_external`,
+  `max_fan_in`, `max_fan_out`, `protected_module`, `path_exclusion`), semantic validation with TOML line numbers and a
+  deterministic evaluator that reports every violation with its evidence path and a documented compliance formula.
+- `codecursor architecture-check <repo> [--json]`: evaluates the policy through the shared service layer and exits 1
+  when an error-severity violation exists. Invalid policies are never written by the save path.
+- Architecture Rules screen: edit the policy TOML with dirty tracking, see Rust-side validation diagnostics with line
+  numbers, evaluate the saved policy against the index (compliance, severity counts, violations with their evidence
+  path and a link to the source file) and inspect the declared layers and rules. Three new Tauri commands (38 total).
+- Change Radar (backend): `change_radar` analyses uncommitted, staged or revision-range changes against the stored
+  graph and reports direct and indirect dependents with depth and origin, cycles, architecture violations touching
+  the change, historical churn and candidate tests, with a documented deterministic impact classification.
+- Coverage import: LCOV and Cobertura reports are parsed by a validating, bounded XML subset parser (no new
+  dependency), remapped onto indexed paths by longest suffix and exposed through `import_coverage`; uncovered lines
+  of changed files are reported with the radar.
+- `codecursor change-impact <repo> [base] [target]` (or `staged`) and `codecursor coverage-import <repo> <report>`,
+  both supporting `--json`.
+- Incident Mode (backend): stack-trace parsing for Rust, Python, JavaScript/TypeScript, Java, Go and .NET, and an
+  investigation service that resolves frames by exact or unique suffix path, finds the containing symbol, adds bounded
+  source context, direct dependencies/dependents, impact, ownership, churn and candidate tests, and classifies every
+  statement as FACT, CORRELATION or HYPOTHESIS. Ambiguous and unresolved frames are reported explicitly.
+- `codecursor investigate <repo> <trace-file>` with `--json`.
+- Data Flow foundation: explicit framework adapters detect Express/Fastify route calls, FastAPI/Flask
+  decorators and fetch/axios client references in indexed source files, with a handler association where
+  the syntax is literal. `AppService::flow` is bounded by file, line and entry caps, labels a framework as
+  `INFERRED` when the file's imports do not identify it, and links client references to endpoints only on a
+  literal path match. Exposed as `codecursor flow <repo> [path]`.
+
+- Architecture Drift (backend): compares stored time-lapse frames, reporting a metric timeline (files, edges,
+  cycles, cycle members, health, density, fan extremes and policy compliance) and a detailed comparison (edge
+  deltas with samples, newly introduced and removed cycles, new and resolved architecture violations). Reuses the
+  existing frames instead of storing a second snapshot graph, and documents what frames do not contain.
+- `codecursor drift <repo> [from] [to]` with `--json`.
+
+### Fixed
+
+- The shell no longer overscrolls or rubber-bands: the window and every nested pane use
+  `overscroll-behavior: none`, and the document itself does not scroll.
+- The main window opens maximized (never fullscreen), with 1100x700 as the minimum layout.
+
+## [0.5.0] - 2026-12-08
+
+### Changed
+
+- Interface overhaul across every screen on a new design foundation: a layered surface palette for the light and dark
+  themes, a Geist-first type stack with system fallbacks, denser controls and consistent spacing, radii and pressed
+  states.
+- The shell uses a 256 px resizable sidebar (persisted width), a 64 px top bar and a 34 px status bar. The selected
+  repository, current screen, sidebar width, theme and auto-refresh preference survive a restart.
+- The command palette (`Ctrl+K`) launches screens, switches repositories, searches files and runs actions.
+  `Ctrl+1..9` jumps between screens, `Ctrl+Shift+F` opens search and `F` fits the architecture graph.
+- Overview rows drill into Explorer with a language or parse-status filter pre-applied. Architecture summarises
+  components, isolated files, cycle members, edge counts and the most connected files when nothing is selected.
+- Quality is a report: a score band with the severity distribution, fix-first recommendations derived from the rules
+  with the most findings, a grouped rule catalogue and a severity-sorted findings table.
+- Impact centres the analysed file, separates direct from indirect dependents, renders the blast radius as a depth
+  tree that can be walked file by file, and folds deletion, bulk deletion and rename simulations into tabbed panels.
+- Time-lapse has a commit timeline with a rail, date filters, an ECharts activity chart (files, edges, health) and a
+  per-frame inspector with a searchable file list.
+- Ownership adds a contributor distribution chart, table filters, a bus-factor risk list, a limited-coverage list and
+  stacked shared-ownership bars.
+- The Assistant is a workspace: a conversation rail, message cards with provider status and latency, clickable source
+  references and fenced code highlighted through Monaco's tokenizer.
+- Documentation is a reader: grouped navigation, search, breadcrumbs, related-file links into Explorer and
+  previous/next navigation.
+- Search groups hits by kind and supports arrow-key selection. The Git view leads with a commit table (author
+  initials, monospace dates) and a clearer commit comparison inspector.
+- Explorer has a denser file list with parse-status dots, a sticky file header, inspector tabs (symbols, imports,
+  dependents, dependencies) and a framed Monaco source view with copy.
+- Settings keeps live dirty tracking, a Save button disabled until something changes, Reset and an inline
+  saved/unsaved status, and documents every global shortcut.
+
+### Added
+
+- `ui/scripts/check-theme.mjs`: verifies that every custom design token exists in both themes.
+
+### Known limitations
+
+- Geist could not be vendored offline, so the interface falls back to Inter / Segoe UI Variable and
+  JetBrains Mono / Cascadia Mono.
+- Documentation content stays English; the surrounding chrome is translated.
+
 ## [0.4.0] - 2026-12-07
 
 ### Added

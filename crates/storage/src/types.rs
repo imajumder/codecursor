@@ -389,6 +389,32 @@ pub struct WatchlistEntry {
     pub created_at: String,
 }
 
+/// A typed relationship between two existing entities, with its evidence.
+///
+/// Entities are referenced by kind and identity (a file path, a symbol's
+/// qualified name, a package) so the source rows stay the single source of
+/// truth. `confidence` is categorical, never a percentage.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelationshipRecord {
+    pub id: i64,
+    pub run_id: Option<i64>,
+    pub source_kind: String,
+    pub source_ref: String,
+    pub target_kind: String,
+    pub target_ref: String,
+    pub relation: String,
+    pub detection: String,
+    pub source_path: Option<String>,
+    pub start_line: Option<u32>,
+    pub end_line: Option<u32>,
+    pub analyzer: String,
+    pub analyzer_version: String,
+    pub resolution: String,
+    pub confidence: String,
+    pub first_seen: String,
+    pub last_seen: String,
+}
+
 /// Rows returned by a read-only query.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SqlRows {

@@ -400,7 +400,8 @@ fn upgrades_a_version_one_database_in_place() {
     database
         .connection()
         .execute_batch(
-            "DROP TABLE watchlist_state;
+            "DROP TABLE semantic_relationships;
+                 DROP TABLE watchlist_state;
              DROP TABLE watchlist;
              DROP TABLE check_baselines;
              DROP TABLE parse_cache;
@@ -452,7 +453,8 @@ fn an_upgraded_database_accepts_new_writes() {
         database
             .connection()
             .execute_batch(
-                "DROP TABLE watchlist_state;
+                "DROP TABLE semantic_relationships;
+                 DROP TABLE watchlist_state;
                  DROP TABLE watchlist;
                  DROP TABLE check_baselines;
                  DROP TABLE parse_cache;
@@ -556,4 +558,166 @@ fn stores_and_replaces_history_frames() {
         .history_meta(repository_id)
         .expect("meta")
         .is_none());
+}
+
+#[test]
+fn upgrades_a_version_three_database_to_the_relationship_layer() {
+    let (database, repository_id) = database();
+    database
+        .store_index(repository_id, &payload())
+        .expect("stored");
+    database
+        .connection()
+        .execute_batch("DROP TABLE semantic_relationships;")
+        .expect("v4 table dropped");
+    set_user_version(database.connection(), 3).expect("downgraded to version 3");
+
+    assert_eq!(
+        database.migrate().expect("upgraded"),
+        schema::SCHEMA_VERSION
+    );
+    assert_eq!(
+        database.counts(repository_id).expect("counts").files,
+        3,
+        "existing rows survive the migration"
+    );
+    assert!(database
+        .relationships(repository_id, None, None, None, 10)
+        .expect("relationships readable")
+        .is_empty());
+}
+
+#[test]
+fn derives_semantic_relationships_from_stored_facts() {
+    let (database, repository_id) = database();
+    let run = database.begin_run(repository_id, "{}").expect("run");
+    database
+        .store_index_with_run(repository_id, Some(run), &payload())
+        .expect("stored");
+
+    let imports = database
+        .relationships(
+            repository_id,
+            Some("file"),
+            Some("src/index.ts"),
+            Some("imports"),
+            50,
+        )
+        .expect("imports");
+    assert_eq!(imports.len(), 1);
+    let resolved = &imports[0];
+    assert_eq!(resolved.target_kind, "file");
+    assert_eq!(resolved.target_ref, "src/math.ts");
+    assert_eq!(resolved.detection, "resolved-import");
+    assert_eq!(resolved.confidence, "PARSED");
+    assert_eq!(resolved.resolution, "resolved");
+    assert_eq!(resolved.start_line, Some(1));
+    assert_eq!(resolved.run_id, Some(run));
+
+    let external = database
+        .relationships(
+            repository_id,
+            Some("file"),
+            Some("src/index.ts"),
+            Some("consumes"),
+            50,
+        )
+        .expect("external");
+    assert_eq!(external.len(), 1);
+    assert_eq!(external[0].target_kind, "external");
+    assert_eq!(external[0].target_ref, "react");
+
+    let contains = database
+        .relationships(
+            repository_id,
+            Some("file"),
+            Some("src/math.ts"),
+            Some("contains"),
+            50,
+        )
+        .expect("symbols");
+    assert_eq!(contains.len(), 1);
+    assert_eq!(contains[0].target_kind, "symbol");
+    assert_eq!(contains[0].target_ref, "add");
+}
+
+#[test]
+fn relationship_refresh_preserves_first_seen_and_drops_stale_rows() {
+    let (database, repository_id) = database();
+    database
+        .store_index(repository_id, &payload())
+        .expect("first");
+    let before = database
+        .relationships(
+            repository_id,
+            Some("file"),
+            Some("src/index.ts"),
+            Some("imports"),
+            10,
+        )
+        .expect("imports");
+    assert_eq!(before.len(), 1);
+    let first_seen = before[0].first_seen.clone();
+
+    database
+        .store_index(repository_id, &payload())
+        .expect("second");
+    let after = database
+        .relationships(
+            repository_id,
+            Some("file"),
+            Some("src/index.ts"),
+            Some("imports"),
+            10,
+        )
+        .expect("imports");
+    assert_eq!(after.len(), 1, "the same relationship is not duplicated");
+    assert_eq!(
+        after[0].first_seen, first_seen,
+        "first_seen survives a refresh"
+    );
+
+    let mut without_imports = payload();
+    without_imports.imports.clear();
+    database
+        .store_index(repository_id, &without_imports)
+        .expect("third");
+    assert!(
+        database
+            .relationships(
+                repository_id,
+                Some("file"),
+                Some("src/index.ts"),
+                Some("imports"),
+                10
+            )
+            .expect("imports")
+            .is_empty(),
+        "stale relationships are removed"
+    );
+    assert!(
+        !database
+            .relationships(
+                repository_id,
+                Some("file"),
+                Some("src/index.ts"),
+                Some("contains"),
+                10
+            )
+            .expect("symbols")
+            .is_empty(),
+        "unrelated relationships survive"
+    );
+}
+
+#[test]
+fn relationship_queries_are_bounded() {
+    let (database, repository_id) = database();
+    database
+        .store_index(repository_id, &payload())
+        .expect("stored");
+    let rows = database
+        .relationships(repository_id, None, None, Some("contains"), 1)
+        .expect("relationships");
+    assert_eq!(rows.len(), 1, "the limit is honoured");
 }

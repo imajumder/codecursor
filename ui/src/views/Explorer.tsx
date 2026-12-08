@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Check, Copy, FileCode } from "lucide-react";
 import { MonacoEditor } from "../MonacoEditor";
 import { api, errorMessage, type FileRecord } from "../api";
-import { Badge, ErrorBox, Section, Spinner } from "../components";
+import { Badge, ErrorBox, Section, Spinner, Tabs } from "../components";
 import { useI18n } from "../i18n";
 import { useApp } from "../store";
 
@@ -33,12 +34,30 @@ const SORTS = [
   { id: "dependencies", labelKey: "explorer.sortDependencies" },
 ];
 
+type InspectorTab = "symbols" | "imports" | "dependents" | "dependencies";
+
+/** The parser reports ok, syntax errors, or why a file was not analysed. */
+function parseTone(status: string): string {
+  if (status === "ok") return "bg-success";
+  if (status === "syntax_errors") return "bg-danger";
+  return "bg-warning";
+}
+
 export default function Explorer({ repositoryId }: { repositoryId: number }) {
-  const { selectedFile, selectFile } = useApp();
+  const {
+    selectedFile,
+    selectFile,
+    theme,
+    explorerLanguage: language,
+    explorerParseStatus: parseStatus,
+    setExplorerLanguage: setLanguage,
+    setExplorerParseStatus: setParseStatus,
+  } = useApp();
   const { t } = useI18n();
-  const [language, setLanguage] = useState<string>("");
   const [sort, setSort] = useState<string>("dependents");
   const [needle, setNeedle] = useState("");
+  const [inspector, setInspector] = useState<InspectorTab>("symbols");
+  const [copied, setCopied] = useState(false);
 
   const files = useQuery({
     queryKey: ["files", repositoryId, language, sort],
@@ -58,11 +77,12 @@ export default function Explorer({ repositoryId }: { repositoryId: number }) {
   });
 
   const filtered = useMemo<FileRecord[]>(() => {
-    const rows = files.data ?? [];
+    let rows = files.data ?? [];
+    if (parseStatus) rows = rows.filter((row) => row.parse_status === parseStatus);
     const term = needle.trim().toLowerCase();
     if (!term) return rows;
     return rows.filter((row) => row.path.toLowerCase().includes(term));
-  }, [files.data, needle]);
+  }, [files.data, needle, parseStatus]);
 
   const languages = useMemo(() => {
     const seen = new Set<string>();
@@ -70,19 +90,40 @@ export default function Explorer({ repositoryId }: { repositoryId: number }) {
     return Array.from(seen).sort();
   }, [files.data]);
 
+  const pathRows = detail.data
+    ? inspector === "dependents"
+      ? detail.data.dependents
+      : detail.data.dependencies
+    : [];
+  const pathEmpty =
+    inspector === "dependents" ? t("explorer.noDependents") : t("explorer.noDependencies");
+
+  async function copySource() {
+    if (!source.data) return;
+    try {
+      await navigator.clipboard.writeText(source.data.lines.join("\n"));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard access can be denied; the editor text stays selectable.
+    }
+  }
+
   return (
     <div className="grid gap-4 xl:grid-cols-[380px_minmax(0,1fr)]">
       <div className="flex flex-col gap-3">
+        <input
+          className="input"
+          placeholder={t("explorer.filterPlaceholder")}
+          value={needle}
+          onChange={(event) => setNeedle(event.target.value)}
+        />
         <div className="flex gap-2">
-          <input
+          <select
             className="input"
-            placeholder={t("explorer.filterPlaceholder")}
-            value={needle}
-            onChange={(event) => setNeedle(event.target.value)}
-          />
-        </div>
-        <div className="flex gap-2">
-          <select className="input" value={language} onChange={(event) => setLanguage(event.target.value)}>
+            value={language ?? ""}
+            onChange={(event) => setLanguage(event.target.value || null)}
+          >
             <option value="">{t("explorer.allLanguages")}</option>
             {languages.map((entry) => (
               <option key={entry} value={entry}>
@@ -98,38 +139,72 @@ export default function Explorer({ repositoryId }: { repositoryId: number }) {
             ))}
           </select>
         </div>
-        <div className="panel max-h-[640px] overflow-y-auto">
-          {files.isLoading ? (
-            <div className="p-4"><Spinner label={t("explorer.loadingFiles")} /></div>
-          ) : files.isError ? (
-            <div className="p-4"><ErrorBox message={errorMessage(files.error)} /></div>
-          ) : filtered.length === 0 ? (
-            <p className="p-4 text-xs text-muted">{t("explorer.noFilesMatch")}</p>
-          ) : (
-            <ul>
-              {filtered.map((file) => {
-                const active = file.path === selectedFile;
-                return (
-                  <li key={file.path}>
-                    <button
-                      type="button"
-                      onClick={() => selectFile(file.path)}
-                      className={
-                        "flex w-full items-center justify-between gap-2 border-b border-line/60 px-3 py-2 text-left text-xs " +
-                        (active ? "bg-primary/10 text-white" : "text-muted hover:bg-sidebar hover:text-ink")
-                      }
-                    >
-                      <span className="truncate font-mono">{file.path}</span>
-                      <span className="shrink-0 text-[10px]">
-                        {file.language} · {file.line_count}l
-                        {file.cycle_member ? " · cycle" : ""}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+        {parseStatus ? (
+          <div className="flex">
+            <button
+              type="button"
+              className="chip hover:border-primary hover:text-ink"
+              onClick={() => setParseStatus(null)}
+              title={t("explorer.clearParseFilter")}
+            >
+              parse: {parseStatus} ×
+            </button>
+          </div>
+        ) : null}
+
+        <div className="panel flex max-h-[640px] flex-col overflow-hidden">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-1.5 text-[10.5px] text-muted">
+            <span>{t("explorer.fileCount", { shown: filtered.length, total: files.data?.length ?? 0 })}</span>
+            <span className="truncate">{t(SORTS.find((entry) => entry.id === sort)?.labelKey ?? "")}</span>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {files.isLoading ? (
+              <div className="p-4">
+                <Spinner label={t("explorer.loadingFiles")} />
+              </div>
+            ) : files.isError ? (
+              <div className="p-4">
+                <ErrorBox message={errorMessage(files.error)} />
+              </div>
+            ) : filtered.length === 0 ? (
+              <p className="p-4 text-xs text-muted">{t("explorer.noFilesMatch")}</p>
+            ) : (
+              <ul>
+                {filtered.map((file) => {
+                  const active = file.path === selectedFile;
+                  return (
+                    <li key={file.path}>
+                      <button
+                        type="button"
+                        onClick={() => selectFile(file.path)}
+                        title={file.path}
+                        className={
+                          "flex w-full items-center gap-2 border-b border-l-2 border-line/60 px-2.5 py-1.5 text-left text-xs transition-colors duration-150 " +
+                          (active
+                            ? "border-l-primary bg-primary/10 text-ink"
+                            : "border-l-transparent text-muted hover:bg-elevated/40 hover:text-ink")
+                        }
+                      >
+                        <span
+                          className={"h-1.5 w-1.5 shrink-0 rounded-full " + parseTone(file.parse_status)}
+                          title={file.parse_status}
+                        />
+                        <span className="min-w-0 flex-1 truncate font-mono">{file.path}</span>
+                        {file.cycle_member ? (
+                          <span className="shrink-0 rounded border border-danger/40 px-1 font-mono text-[9px] text-danger">
+                            {t("explorer.cycle")}
+                          </span>
+                        ) : null}
+                        <span className="shrink-0 font-mono text-[10px] text-muted">
+                          {file.language} · {file.line_count}l
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
         </div>
       </div>
 
@@ -141,6 +216,7 @@ export default function Explorer({ repositoryId }: { repositoryId: number }) {
         ) : (
           <>
             <Section
+              stickyHeader
               title={selectedFile}
               subtitle={
                 detail.data
@@ -152,15 +228,48 @@ export default function Explorer({ repositoryId }: { repositoryId: number }) {
                     })
                   : t("explorer.loadingIntelligence")
               }
-              action={detail.data ? <Badge tone="resolved">{detail.data.file.parse_status}</Badge> : null}
+              action={
+                detail.data ? (
+                  <div className="flex items-center gap-1.5">
+                    <span className="chip">
+                      {t("explorer.affected", { count: detail.data.impact.total_affected })}
+                    </span>
+                    <Badge
+                      tone={
+                        detail.data.file.parse_status === "ok"
+                          ? "resolved"
+                          : detail.data.file.parse_status === "syntax_errors"
+                            ? "error"
+                            : "warning"
+                      }
+                    >
+                      {detail.data.file.parse_status}
+                    </Badge>
+                  </div>
+                ) : null
+              }
             >
               {detail.isLoading ? <Spinner label={t("explorer.loadingDetail")} /> : null}
               {detail.isError ? <ErrorBox message={errorMessage(detail.error)} /> : null}
               {detail.data ? (
-                <div className="grid gap-4 lg:grid-cols-2">
-                  <div>
-                    <h3 className="mb-2 text-xs uppercase tracking-wide text-muted">{t("explorer.symbols")}</h3>
-                    <ul className="max-h-48 overflow-y-auto text-xs">
+                <div className="flex flex-col gap-2.5">
+                  <Tabs
+                    value={inspector}
+                    onChange={setInspector}
+                    tabs={[
+                      { id: "symbols", label: t("explorer.symbols"), hint: detail.data.symbols.length },
+                      { id: "imports", label: t("explorer.imports"), hint: detail.data.imports.length },
+                      { id: "dependents", label: t("explorer.importedBy"), hint: detail.data.dependents.length },
+                      {
+                        id: "dependencies",
+                        label: t("explorer.dependencies"),
+                        hint: detail.data.dependencies.length,
+                      },
+                    ]}
+                  />
+
+                  {inspector === "symbols" ? (
+                    <ul className="max-h-64 overflow-y-auto text-xs">
                       {detail.data.symbols.length === 0 ? (
                         <li className="text-muted">{t("explorer.noSymbols")}</li>
                       ) : (
@@ -174,10 +283,8 @@ export default function Explorer({ repositoryId }: { repositoryId: number }) {
                         ))
                       )}
                     </ul>
-                  </div>
-                  <div>
-                    <h3 className="mb-2 text-xs uppercase tracking-wide text-muted">{t("explorer.imports")}</h3>
-                    <ul className="max-h-48 overflow-y-auto text-xs">
+                  ) : inspector === "imports" ? (
+                    <ul className="max-h-64 overflow-y-auto text-xs">
                       {detail.data.imports.length === 0 ? (
                         <li className="text-muted">{t("explorer.noImports")}</li>
                       ) : (
@@ -189,89 +296,88 @@ export default function Explorer({ repositoryId }: { repositoryId: number }) {
                         ))
                       )}
                     </ul>
-                  </div>
-                </div>
-              ) : null}
-            </Section>
-
-            <Section
-              title={t("explorer.dependentsTitle")}
-              subtitle={t("explorer.dependentsHint")}
-              action={
-                detail.data ? (
-                  <span className="chip">
-                    {t("explorer.affected", { count: detail.data.impact.total_affected })}
-                  </span>
-                ) : null
-              }
-            >
-              {detail.data ? (
-                <div className="grid gap-4 lg:grid-cols-2 text-xs">
-                  <div>
-                    <h3 className="mb-1 uppercase tracking-wide text-muted">{t("explorer.importedBy")}</h3>
-                    <ul className="max-h-32 overflow-y-auto font-mono">
-                      {detail.data.dependents.length === 0 ? (
-                        <li className="text-muted">{t("explorer.noDependents")}</li>
-                      ) : (
-                        detail.data.dependents.map((path) => (
-                          <li key={path}>
-                            <button type="button" className="hover:text-primary" onClick={() => selectFile(path)}>
-                              {path}
-                            </button>
-                          </li>
-                        ))
-                      )}
-                    </ul>
-                  </div>
-                  <div>
-                    <h3 className="mb-1 uppercase tracking-wide text-muted">{t("explorer.imports")}</h3>
-                    <ul className="max-h-32 overflow-y-auto font-mono">
-                      {detail.data.dependencies.length === 0 ? (
-                        <li className="text-muted">{t("explorer.noDependencies")}</li>
-                      ) : (
-                        detail.data.dependencies.map((path) => (
-                          <li key={path}>
-                            <button type="button" className="hover:text-primary" onClick={() => selectFile(path)}>
-                              {path}
-                            </button>
-                          </li>
-                        ))
-                      )}
-                    </ul>
-                  </div>
+                  ) : (
+                    <div className="flex flex-col gap-1">
+                      <ul className="max-h-64 overflow-y-auto font-mono text-[11.5px]">
+                        {pathRows.length === 0 ? (
+                          <li className="text-muted">{pathEmpty}</li>
+                        ) : (
+                          pathRows.map((path) => (
+                            <li key={path}>
+                              <button
+                                type="button"
+                                className="w-full truncate rounded px-1 py-0.5 text-left text-muted transition-colors hover:bg-elevated/50 hover:text-primary"
+                                onClick={() => selectFile(path)}
+                                title={path}
+                              >
+                                {path}
+                              </button>
+                            </li>
+                          ))
+                        )}
+                      </ul>
+                      <p className="text-[10.5px] text-muted">{t("explorer.dependentsHint")}</p>
+                    </div>
+                  )}
                 </div>
               ) : null}
             </Section>
 
             <div className="panel overflow-hidden">
-              <div className="flex items-center justify-between border-b border-line px-4 py-2 text-xs text-muted">
-                <span>{t("explorer.source")}</span>
-                <span>
+              <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-2">
+                <span className="flex min-w-0 items-center gap-2 text-[11px] font-medium text-muted">
+                  <FileCode className="h-3.5 w-3.5 shrink-0" />
+                  {t("explorer.source")}
+                  {source.data ? <span className="chip">{source.data.language}</span> : null}
+                </span>
+                <span className="flex shrink-0 items-center gap-2 text-[10.5px] text-muted">
                   {source.data
                     ? t("explorer.sourceMeta", {
                         lines: source.data.total_lines,
                         kib: Math.round(source.data.bytes / 1024),
                       }) + (source.data.truncated ? " · " + t("explorer.truncated") : "")
                     : ""}
+                  {source.data ? (
+                    <button
+                      type="button"
+                      className="btn-ghost h-6 w-6"
+                      onClick={() => void copySource()}
+                      title={copied ? t("explorer.copied") : t("explorer.copySource")}
+                      aria-label={t("explorer.copySource")}
+                    >
+                      {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
+                    </button>
+                  ) : null}
                 </span>
               </div>
-              <div className="h-[420px]">
-                {source.isLoading ? <div className="p-4"><Spinner label={t("explorer.readingFile")} /></div> : null}
+              <div className="h-[420px] bg-canvas">
+                {source.isLoading ? (
+                  <div className="p-4">
+                    <Spinner label={t("explorer.readingFile")} />
+                  </div>
+                ) : null}
                 {source.isError ? (
-                  <div className="p-4"><ErrorBox message={errorMessage(source.error)} /></div>
+                  <div className="p-4">
+                    <ErrorBox message={errorMessage(source.error)} />
+                  </div>
                 ) : null}
                 {source.data ? (
                   <MonacoEditor
                     height="420px"
-                    theme="vs-dark"
+                    theme={theme === "dark" ? "vs-dark" : "vs"}
                     language={MONACO_LANGUAGE[source.data.language] ?? "plaintext"}
                     value={source.data.lines.join("\n")}
                     options={{
                       readOnly: true,
                       minimap: { enabled: false },
                       fontSize: 12,
+                      lineHeight: 18,
+                      fontFamily:
+                        "Geist Mono, JetBrains Mono, Cascadia Mono, Consolas, monospace",
                       scrollBeyondLastLine: false,
                       renderLineHighlight: "none",
+                      automaticLayout: true,
+                      padding: { top: 8 },
                     }}
                   />
                 ) : null}

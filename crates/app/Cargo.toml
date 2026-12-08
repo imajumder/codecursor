@@ -11,6 +11,8 @@ codecursor-scanner = { workspace = true }
 codecursor-indexer = { workspace = true }
 codecursor-graph = { workspace = true }
 codecursor-quality = { workspace = true }
+codecursor-architecture = { workspace = true }
+codecursor-gitintel = { workspace = true }
 codecursor-search = { workspace = true }
 codecursor-storage = { workspace = true }
 codecursor-resolver = { workspace = true }

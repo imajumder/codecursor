@@ -217,6 +217,14 @@ fn print_help() {
     println!("  history <repo>            stored dependency time-lapse");
     println!("  history-build <repo>      rebuild the time-lapse from git");
     println!("  quality <repo>            quality findings and score");
+    println!(
+        "  architecture-check <repo> evaluate .codecursor/architecture.toml (exit 1 on errors)"
+    );
+    println!("  change-impact <repo> [base] [target]  impact of pending or range changes");
+    println!("  coverage-import <repo> <report>      import LCOV or Cobertura line coverage");
+    println!("  investigate <repo> <trace-file>   investigate a stack trace against the index");
+    println!("  flow <repo> [path]        supported API endpoints and client references");
+    println!("  drift <repo> [from] [to]  compare two stored time-lapse frames");
     println!("  git <repo>                commits, hotspots and co-changes");
     println!("  ask <repo> <question>     grounded assistant answer");
     println!("  rules                     list the quality rules");
@@ -603,6 +611,258 @@ fn run() -> Result<ExitCode, String> {
                 view.availability.commits,
                 view.skipped.len()
             );
+            Ok(ExitCode::SUCCESS)
+        }
+        "architecture-check" => {
+            let id = repository_id(&service, &args)?;
+            let view = service
+                .architecture_check(id)
+                .map_err(|error| error.to_string())?;
+            if args.json {
+                return print_json(&view);
+            }
+            println!(
+                "architecture compliance {:.1}% | {} rules ({} evaluated) | {} violations ({} errors, {} warnings, {} infos)",
+                view.report.compliance,
+                view.report.total_rules,
+                view.report.evaluated_rules,
+                view.report.violations.len(),
+                view.report.counts.errors,
+                view.report.counts.warnings,
+                view.report.counts.infos
+            );
+            println!(
+                "  graph: {} files, {} edges, {} external dependencies",
+                view.files, view.edges, view.external
+            );
+            for violation in &view.report.violations {
+                println!(
+                    "  [{}] {} {} -> {} : {}",
+                    violation.severity,
+                    violation.rule_id,
+                    violation.source,
+                    violation.target,
+                    violation.message
+                );
+                if !violation.path.is_empty() {
+                    println!("      path: {}", violation.path.join(" -> "));
+                }
+            }
+            if view.report.passing() {
+                Ok(ExitCode::SUCCESS)
+            } else {
+                Ok(ExitCode::from(1))
+            }
+        }
+        "change-impact" => {
+            let id = repository_id(&service, &args)?;
+            let first = args.positional.get(1).map(String::as_str);
+            let second = args.positional.get(2).map(String::as_str);
+            let staged = first == Some("staged");
+            let (base, target) = if staged {
+                (None, None)
+            } else {
+                (first, second)
+            };
+            let view = service
+                .change_radar(id, base, target, staged, 3, None)
+                .map_err(|error| error.to_string())?;
+            if args.json {
+                return print_json(&view);
+            }
+            println!(
+                "{}: {} impact ({}) | {} changed | direct {} indirect {} total {}",
+                view.repository,
+                view.classification,
+                view.scope,
+                view.changed.len(),
+                view.direct,
+                view.indirect,
+                view.affected_total
+            );
+            for factor in &view.factors {
+                println!(
+                    "  {:<24} {:>6}  {}",
+                    factor.label, factor.value, factor.detail
+                );
+            }
+            for violation in &view.violations {
+                println!(
+                    "  violation [{}] {}: {}",
+                    violation.severity, violation.rule_id, violation.message
+                );
+            }
+            for test in &view.tests {
+                println!(
+                    "  test [{}] {} - {}",
+                    test.confidence, test.path, test.reason
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "coverage-import" => {
+            let id = repository_id(&service, &args)?;
+            let path = args
+                .positional
+                .get(1)
+                .ok_or("coverage-import needs a coverage report path")?;
+            let report = service
+                .import_coverage(id, std::path::Path::new(path))
+                .map_err(|error| error.to_string())?;
+            if args.json {
+                return print_json(&report);
+            }
+            println!(
+                "{} coverage: {} files, {}/{} lines covered ({:.1}%)",
+                report.format,
+                report.files.len(),
+                report.lines_hit,
+                report.lines_total,
+                report.rate() * 100.0
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        "drift" => {
+            let id = repository_id(&service, &args)?;
+            let from = args.positional.get(1).and_then(|value| value.parse().ok());
+            let to = args.positional.get(2).and_then(|value| value.parse().ok());
+            let view = service
+                .drift(id, from, to)
+                .map_err(|error| error.to_string())?;
+            if args.json {
+                return print_json(&view);
+            }
+            println!(
+                "{}: {} frame(s), policy {}",
+                view.repository,
+                view.frames.len(),
+                if view.policy_evaluated {
+                    "evaluated"
+                } else {
+                    "not configured"
+                }
+            );
+            for frame in &view.frames {
+                let short: String = frame.commit_sha.chars().take(7).collect();
+                println!(
+                    "  #{:<3} {} files={} edges={} cycles={} health={}{}",
+                    frame.ordinal,
+                    short,
+                    frame.files,
+                    frame.edges,
+                    frame.cycles,
+                    frame.health,
+                    frame
+                        .compliance
+                        .map(|value| format!(" compliance={value:.1}%"))
+                        .unwrap_or_default()
+                );
+            }
+            if let Some(comparison) = &view.comparison {
+                println!(
+                    "  #{} -> #{}: files {:+} edges {:+} cycles {:+} health {:+}",
+                    comparison.from,
+                    comparison.to,
+                    comparison.files_delta,
+                    comparison.edges_delta,
+                    comparison.cycles_delta,
+                    comparison.health_delta
+                );
+                println!(
+                    "  edges +{} -{} | new cycles {} | removed cycles {} | new violations {} | resolved {}",
+                    comparison.edges_added,
+                    comparison.edges_removed,
+                    comparison.new_cycle_total,
+                    comparison.removed_cycle_total,
+                    comparison.new_violation_total,
+                    comparison.resolved_violation_total
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "flow" => {
+            let id = repository_id(&service, &args)?;
+            let view = service
+                .flow(id, args.positional.get(1).map(String::as_str))
+                .map_err(|error| error.to_string())?;
+            if args.json {
+                return print_json(&view);
+            }
+            println!(
+                "{}: {} file(s) scanned, {} endpoint(s), {} client reference(s)",
+                view.repository,
+                view.files_scanned,
+                view.endpoints.len(),
+                view.clients.len()
+            );
+            for endpoint in &view.endpoints {
+                println!(
+                    "  endpoint {:<6} {:<32} {}:{} [{}] handler={}",
+                    endpoint.method,
+                    endpoint.route,
+                    endpoint.path,
+                    endpoint.line,
+                    endpoint.framework,
+                    endpoint.handler.as_deref().unwrap_or("-")
+                );
+            }
+            for client in &view.clients {
+                println!(
+                    "  client   {:<6} {:<32} {}:{} -> {}",
+                    client.method,
+                    client.target,
+                    client.path,
+                    client.line,
+                    client.matched_endpoint.as_deref().unwrap_or("unlinked")
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "investigate" => {
+            let id = repository_id(&service, &args)?;
+            let path = args
+                .positional
+                .get(1)
+                .ok_or("investigate needs a trace file")?;
+            let metadata = std::fs::metadata(path).map_err(|error| error.to_string())?;
+            if metadata.len() as usize > codecursor_app::incident::MAX_TRACE_BYTES {
+                return Err("the trace file is too large".to_string());
+            }
+            let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+            let view = service
+                .investigate(id, &text)
+                .map_err(|error| error.to_string())?;
+            if args.json {
+                return print_json(&view);
+            }
+            if let Some(error) = &view.error {
+                println!("error: {error}");
+            }
+            println!(
+                "{}: {} frame(s), {} resolved, {} ambiguous, {} unresolved",
+                view.repository,
+                view.frames.len(),
+                view.resolved,
+                view.ambiguous,
+                view.unresolved
+            );
+            for entry in &view.frames {
+                println!(
+                    "  [{}] {} {}:{} {}",
+                    entry.status,
+                    entry.frame.language,
+                    entry.file.as_deref().unwrap_or(&entry.frame.raw),
+                    entry
+                        .frame
+                        .line
+                        .map(|line| line.to_string())
+                        .unwrap_or_else(|| "?".to_string()),
+                    entry.symbol.as_deref().unwrap_or("")
+                );
+                for item in &entry.evidence {
+                    println!("      {} {}", item.category, item.statement);
+                }
+            }
             Ok(ExitCode::SUCCESS)
         }
         "quality" => {

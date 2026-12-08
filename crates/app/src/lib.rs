@@ -5,13 +5,20 @@
 //! repository intelligence queries.
 
 pub mod alerts;
+pub mod architecture;
 pub mod assistant;
+pub mod change;
 pub mod check;
+pub mod coverage;
 pub mod diff;
+pub mod drift;
 pub mod export;
+pub mod flow;
 pub mod history;
+pub mod incident;
 pub mod ownership;
 pub mod settings;
+pub mod trace;
 pub mod views;
 
 use std::path::Path;
@@ -34,7 +41,7 @@ pub use codecursor_indexer::Stage;
 pub use codecursor_search::{ParsedQuery, SearchOutcome};
 pub use codecursor_storage::types::{
     CommitRecord, FileRecord, FindingRecord, HistoryFrame, IndexRun, LanguageStat,
-    RepositoryCounts, RepositoryRecord,
+    RelationshipRecord, RepositoryCounts, RepositoryRecord,
 };
 pub use views::*;
 
@@ -638,6 +645,27 @@ impl AppService {
             findings,
             rules: RULES.to_vec(),
         })
+    }
+
+    /// Typed relationships with their evidence, bounded by `limit`.
+    ///
+    /// `source_kind`/`source_ref` narrow to one entity (for example `file` and
+    /// a path); `relation` narrows to `imports`, `contains` or `consumes`.
+    pub fn relationships(
+        &self,
+        repository_id: i64,
+        source_kind: Option<&str>,
+        source_ref: Option<&str>,
+        relation: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<RelationshipRecord>> {
+        Ok(self.database().relationships(
+            repository_id,
+            source_kind,
+            source_ref,
+            relation,
+            limit,
+        )?)
     }
 
     pub fn git(&self, repository_id: i64, limit: usize) -> Result<GitView> {

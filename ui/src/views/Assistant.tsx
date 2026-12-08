@@ -1,16 +1,23 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Bot, Send, User } from "lucide-react";
+import { Bot, Check, Copy, Folder, RotateCcw, Send, User } from "lucide-react";
 import { api, errorMessage, type AssistantAnswer } from "../api";
 import { Badge, ErrorBox, Section, Spinner } from "../components";
 import { useI18n } from "../i18n";
+import { highlightSnippet, type HighlightedLine } from "../monaco";
+import { useApp } from "../store";
 
 interface Turn {
   id: number;
   question: string;
+  askedAt: string;
   answer: AssistantAnswer | null;
   error: string | null;
 }
+
+type Segment =
+  | { kind: "text"; content: string }
+  | { kind: "code"; content: string; language: string };
 
 const SUGGESTIONS = [
   "assistant.suggestionCycles",
@@ -20,17 +27,274 @@ const SUGGESTIONS = [
   "assistant.suggestionSummary",
 ];
 
+/** Common fence labels mapped to the grammar Monaco actually registers. */
+const LANGUAGE_ALIAS: Record<string, string> = {
+  ts: "typescript",
+  tsx: "typescript",
+  js: "javascript",
+  jsx: "javascript",
+  rs: "rust",
+  py: "python",
+  sh: "shell",
+  bash: "shell",
+  zsh: "shell",
+  yml: "yaml",
+  md: "markdown",
+  htm: "html",
+  jsonc: "json",
+  toml: "ini",
+  ps1: "powershell",
+  cs: "csharp",
+  "c++": "cpp",
+  kt: "kotlin",
+  rb: "ruby",
+};
+
+function normalizeLanguage(language: string): string {
+  const value = language.trim().toLowerCase();
+  if (!value) return "plaintext";
+  return LANGUAGE_ALIAS[value] ?? value;
+}
+
+/** Splits an answer into prose and fenced code without interpreting anything else. */
+function splitFences(text: string): Segment[] {
+  const segments: Segment[] = [];
+  const fence = /```([\w+#.-]*)[ \t]*\r?\n([\s\S]*?)```/g;
+  let last = 0;
+  let match: RegExpExecArray | null;
+  while ((match = fence.exec(text)) !== null) {
+    if (match.index > last) {
+      segments.push({ kind: "text", content: text.slice(last, match.index) });
+    }
+    segments.push({
+      kind: "code",
+      language: match[1] || "plaintext",
+      content: match[2].replace(/\r?\n$/, ""),
+    });
+    last = fence.lastIndex;
+  }
+  if (last < text.length) segments.push({ kind: "text", content: text.slice(last) });
+  return segments.filter((segment) => segment.kind === "code" || segment.content.trim() !== "");
+}
+
+/** Token classes from Monaco, coloured with the app's own design tokens. */
+function tokenClass(type: string): string {
+  switch (type.split(".")[0]) {
+    case "keyword":
+    case "tag":
+      return "text-purple";
+    case "string":
+      return "text-success";
+    case "comment":
+      return "italic text-muted";
+    case "number":
+    case "constant":
+      return "text-warning";
+    case "type":
+    case "type.identifier":
+      return "text-primary";
+    case "regexp":
+      return "text-danger";
+    case "operator":
+    case "delimiter":
+      return "text-muted";
+    case "attribute":
+      return "text-info";
+    default:
+      return "text-ink";
+  }
+}
+
+const timeFormat = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+
+function clock(iso: string): string {
+  const parsed = new Date(iso);
+  return Number.isNaN(parsed.getTime()) ? "" : timeFormat.format(parsed);
+}
+
+function CodeBlock({ code, language }: { code: string; language: string }) {
+  const { t } = useI18n();
+  const [lines, setLines] = useState<HighlightedLine[] | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setLines(null);
+    setCopied(false);
+    void highlightSnippet(code, normalizeLanguage(language)).then((result) => {
+      if (active) setLines(result);
+    });
+    return () => {
+      active = false;
+    };
+  }, [code, language]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard access can be denied; the code stays selectable.
+    }
+  }
+
+  return (
+    <div className="my-2 overflow-hidden rounded-[7px] border border-line bg-canvas">
+      <div className="flex items-center justify-between border-b border-line bg-elevated/30 px-2.5 py-1">
+        <span className="font-mono text-[10px] text-muted">{language || "text"}</span>
+        <button
+          type="button"
+          className="btn-ghost h-6 gap-1 px-1.5 text-[10.5px]"
+          onClick={() => void copy()}
+          title={t("assistant.copyCode")}
+        >
+          {copied ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}
+          {copied ? t("assistant.copied") : t("assistant.copy")}
+        </button>
+      </div>
+      <pre className="overflow-x-auto px-3 py-2 font-mono text-[11.5px] leading-relaxed">
+        <code>
+          {lines === null ? (
+            <span className="text-muted">{code}</span>
+          ) : (
+            lines.map((line, index) => (
+              <span key={index} className="block">
+                {line.tokens.length === 0
+                  ? "\u00a0"
+                  : line.tokens.map((token, tokenIndex) => (
+                      <span key={tokenIndex} className={tokenClass(token.type)}>
+                        {token.text}
+                      </span>
+                    ))}
+              </span>
+            ))
+          )}
+        </code>
+      </pre>
+    </div>
+  );
+}
+
+function AnswerBody({ text }: { text: string }) {
+  return (
+    <div className="flex flex-col">
+      {splitFences(text).map((segment, index) =>
+        segment.kind === "code" ? (
+          <CodeBlock key={index} code={segment.content} language={segment.language} />
+        ) : (
+          <p key={index} className="whitespace-pre-wrap text-[13px] leading-relaxed text-ink">
+            {segment.content}
+          </p>
+        ),
+      )}
+    </div>
+  );
+}
+
+function TurnCard({ turn }: { turn: Turn }) {
+  const { t } = useI18n();
+  const selectFile = useApp((state) => state.selectFile);
+  const setView = useApp((state) => state.setView);
+
+  return (
+    <article id={"turn-" + turn.id} className="flex scroll-mt-4 flex-col gap-2">
+      <div className="flex items-start gap-2.5">
+        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line bg-elevated">
+          <User className="h-3.5 w-3.5 text-muted" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 text-[10.5px] text-muted">
+            <span className="font-medium text-ink">{t("assistant.you")}</span>
+            <span className="font-mono">{clock(turn.askedAt)}</span>
+          </div>
+          <p className="mt-0.5 whitespace-pre-wrap text-[13px] leading-relaxed text-ink">{turn.question}</p>
+        </div>
+      </div>
+
+      <div className="ml-[34px] min-w-0 overflow-hidden rounded-[9px] border border-line bg-card">
+        <header className="flex flex-wrap items-center gap-2 border-b border-line bg-elevated/20 px-3 py-1.5 text-[10.5px] text-muted">
+          <Bot className="h-3.5 w-3.5 text-primary" />
+          <span className="font-medium text-ink">{t("assistant.assistant")}</span>
+          {turn.answer ? (
+            turn.answer.fallback ? (
+              <Badge tone="warning">{t("assistant.indexOnly")}</Badge>
+            ) : (
+              <Badge tone="resolved">
+                {turn.answer.provider} · {turn.answer.model}
+              </Badge>
+            )
+          ) : turn.error ? (
+            <Badge tone="error">{t("assistant.failed")}</Badge>
+          ) : (
+            <span className="animate-pulse-soft">{t("assistant.thinking")}</span>
+          )}
+          {turn.answer ? (
+            <>
+              <span className="font-mono">{turn.answer.latency_ms} ms</span>
+              <span className="font-mono">
+                {t("assistant.contextChars", { chars: turn.answer.context_chars })}
+              </span>
+            </>
+          ) : null}
+        </header>
+        <div className="px-3 py-2.5">
+          {turn.error ? <ErrorBox message={turn.error} /> : null}
+          {turn.answer ? (
+            <>
+              <AnswerBody text={turn.answer.text} />
+              {turn.answer.sources.length > 0 ? (
+                <div className="mt-3 border-t border-line/60 pt-2">
+                  <p className="mb-1 text-[10px] font-semibold text-muted">{t("assistant.sources")}</p>
+                  <div className="flex flex-wrap gap-1">
+                    {turn.answer.sources.slice(0, 8).map((source) => (
+                      <button
+                        key={source}
+                        type="button"
+                        className="chip max-w-[240px] truncate hover:border-primary hover:text-ink"
+                        title={source}
+                        onClick={() => {
+                          selectFile(source);
+                          setView("explorer");
+                        }}
+                      >
+                        {source}
+                      </button>
+                    ))}
+                    {turn.answer.sources.length > 8 ? (
+                      <span className="chip">
+                        {t("assistant.moreSources", { count: turn.answer.sources.length - 8 })}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+            </>
+          ) : turn.error ? null : (
+            <Spinner label={t("assistant.working")} />
+          )}
+        </div>
+      </div>
+    </article>
+  );
+}
+
 export default function Assistant({ repositoryId }: { repositoryId: number }) {
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const { t } = useI18n();
   const config = useQuery({ queryKey: ["ai-config"], queryFn: api.aiConfig });
+  const repositories = useQuery({ queryKey: ["repositories"], queryFn: api.listRepositories });
+  const repository = repositories.data?.find((entry) => entry.repository.id === repositoryId)?.repository;
 
   const ask = useMutation({
     mutationFn: (value: string) => api.ask(repositoryId, value),
     onMutate: (value) => {
       const id = Date.now();
-      setTurns((current) => [...current, { id, question: value, answer: null, error: null }]);
+      setTurns((current) => [
+        ...current,
+        { id, question: value, askedAt: new Date().toISOString(), answer: null, error: null },
+      ]);
       setQuestion("");
       return { id };
     },
@@ -56,104 +320,132 @@ export default function Assistant({ repositoryId }: { repositoryId: number }) {
     ask.mutate(trimmed);
   }
 
+  function jumpTo(id: number) {
+    document.getElementById("turn-" + id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   return (
     <div className="flex flex-col gap-4">
-      <div className="panel-pad text-xs text-muted">
-        {config.data ? (
-          <p>
-            {config.data.enabled ? (
-              <>
-                {t("assistant.providerConfigured")}{" "}
-                <span className="text-ink">{config.data.provider}</span> ·{" "}
-                <span className="text-ink">{config.data.model}</span> {t("assistant.at")}{" "}
-                {config.data.base_url}. {t("assistant.grounded")}
-              </>
-            ) : (
-              <>{t("assistant.noProvider")}</>
-            )}
-          </p>
-        ) : (
-          <Spinner label={t("assistant.readingSettings")} />
-        )}
-      </div>
-
-      <div className="flex flex-col gap-3">
-        {turns.length === 0 ? (
-          <Section title={t("assistant.askTitle")} subtitle={t("assistant.askHint")}>
-            <div className="flex flex-wrap gap-2">
-              {SUGGESTIONS.map((suggestion) => (
-                <button
-                  key={suggestion}
-                  type="button"
-                  className="chip hover:border-primary hover:text-ink"
-                  onClick={() => submit(t(suggestion))}
-                >
-                  {t(suggestion)}
-                </button>
-              ))}
-            </div>
-          </Section>
-        ) : null}
-
-        {turns.map((turn) => (
-          <div key={turn.id} className="flex flex-col gap-2">
-            <div className="flex items-start gap-2 self-end rounded-xl border border-line bg-sidebar px-3 py-2 text-sm">
-              <User className="mt-0.5 h-4 w-4 text-muted" />
-              <span>{turn.question}</span>
-            </div>
-            <div className="panel p-4">
-              <div className="mb-2 flex items-center gap-2 text-xs text-muted">
-                <Bot className="h-4 w-4 text-primary" />
-                {turn.answer ? (
-                  turn.answer.fallback ? (
-                    <Badge tone="warning">{t("assistant.indexOnly")}</Badge>
-                  ) : (
-                    <Badge tone="resolved">
-                      {turn.answer.provider} · {turn.answer.model} · {turn.answer.latency_ms} ms
-                    </Badge>
-                  )
-                ) : (
-                  <span>{t("assistant.thinking")}</span>
-                )}
-                {turn.answer ? (
-                  <span>{t("assistant.contextChars", { chars: turn.answer.context_chars })}</span>
-                ) : null}
-              </div>
-              {turn.error ? <ErrorBox message={turn.error} /> : null}
-              {turn.answer ? (
-                <>
-                  <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink">{turn.answer.text}</p>
-                  {turn.answer.sources.length > 0 ? (
-                    <p className="mt-3 text-[11px] text-muted">
-                      {t("assistant.sources")} {turn.answer.sources.slice(0, 8).join(" · ")}
-                    </p>
-                  ) : null}
-                </>
-              ) : (
-                <Spinner label={t("assistant.working")} />
-              )}
+      <section className="panel">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border border-line bg-elevated">
+              <Folder className="h-3.5 w-3.5 text-muted" />
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-[12.5px] font-medium text-ink">
+                {repository?.name ?? t("assistant.repository")}
+              </p>
+              <p className="truncate font-mono text-[10.5px] text-muted">{repository?.root ?? ""}</p>
             </div>
           </div>
-        ))}
-      </div>
+          {config.data ? (
+            config.data.enabled ? (
+              <span className="chip border-success/40 text-success">
+                <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                {config.data.provider} · {config.data.model}
+              </span>
+            ) : (
+              <span className="chip border-warning/40 text-warning">
+                <span className="h-1.5 w-1.5 rounded-full bg-warning" />
+                {t("assistant.indexOnlyShort")}
+              </span>
+            )
+          ) : (
+            <Spinner label={t("assistant.readingSettings")} />
+          )}
+        </div>
+        {config.data ? (
+          <p className="border-t border-line px-4 py-1.5 text-[10.5px] leading-snug text-muted">
+            {config.data.enabled
+              ? config.data.base_url + " · " + t("assistant.grounded")
+              : t("assistant.noProvider")}
+          </p>
+        ) : null}
+      </section>
 
-      <form
-        className="flex gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          submit(question);
-        }}
-      >
-        <input
-          className="input"
-          placeholder={t("assistant.placeholder")}
-          value={question}
-          onChange={(event) => setQuestion(event.target.value)}
-        />
-        <button type="submit" className="btn-primary" disabled={ask.isPending}>
-          <Send className="h-4 w-4" /> {t("assistant.send")}
-        </button>
-      </form>
+      <div className="grid gap-4 xl:grid-cols-[220px_minmax(0,1fr)]">
+        <aside className="panel flex min-w-0 flex-col self-start xl:sticky xl:top-4">
+          <header className="section-head">
+            <h2 className="text-[13px] font-semibold text-ink">{t("assistant.session")}</h2>
+            <span className="font-mono text-[10.5px] text-muted">{turns.length}</span>
+          </header>
+          {turns.length === 0 ? (
+            <p className="px-3 py-3 text-[11px] leading-snug text-muted">{t("assistant.sessionEmpty")}</p>
+          ) : (
+            <ul className="flex max-h-[50vh] flex-col gap-0.5 overflow-y-auto p-1.5">
+              {turns.map((turn, index) => (
+                <li key={turn.id}>
+                  <button type="button" className="nav-item" onClick={() => jumpTo(turn.id)}>
+                    <span
+                      className={
+                        "h-1.5 w-1.5 shrink-0 rounded-full " +
+                        (turn.error
+                          ? "bg-danger"
+                          : turn.answer
+                            ? "bg-success"
+                            : "animate-pulse-soft bg-warning")
+                      }
+                    />
+                    <span className="w-4 shrink-0 font-mono text-[10px] text-muted">{index + 1}</span>
+                    <span className="min-w-0 flex-1 truncate text-[11.5px]">{turn.question}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {turns.length > 0 ? (
+            <button
+              type="button"
+              className="btn m-2 mt-0 justify-center text-[11.5px]"
+              onClick={() => setTurns([])}
+            >
+              <RotateCcw className="h-3 w-3" /> {t("assistant.clear")}
+            </button>
+          ) : null}
+        </aside>
+
+        <div className="flex min-w-0 flex-col gap-3">
+          {turns.length === 0 ? (
+            <Section title={t("assistant.askTitle")} subtitle={t("assistant.askHint")}>
+              <div className="flex flex-wrap gap-2">
+                {SUGGESTIONS.map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    className="chip max-w-full hover:border-primary hover:text-ink"
+                    onClick={() => submit(t(suggestion))}
+                  >
+                    {t(suggestion)}
+                  </button>
+                ))}
+              </div>
+            </Section>
+          ) : null}
+
+          {turns.map((turn) => (
+            <TurnCard key={turn.id} turn={turn} />
+          ))}
+
+          <form
+            className="panel sticky bottom-0 z-20 flex items-center gap-2 p-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              submit(question);
+            }}
+          >
+            <input
+              className="input h-9 border-0 bg-transparent"
+              placeholder={t("assistant.placeholder")}
+              value={question}
+              onChange={(event) => setQuestion(event.target.value)}
+            />
+            <button type="submit" className="btn-primary h-9" disabled={ask.isPending}>
+              <Send className="h-4 w-4" /> {t("assistant.send")}
+            </button>
+          </form>
+        </div>
+      </div>
     </div>
   );
 }

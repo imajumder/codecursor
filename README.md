@@ -4,8 +4,8 @@
 
 **See the architecture behind the code.**
 
-[![CI](https://github.com/imajumder/repothink/actions/workflows/ci.yml/badge.svg)](https://github.com/imajumder/repothink/actions/workflows/ci.yml)
-[Latest release](https://github.com/imajumder/repothink/releases/latest)
+[![CI](https://github.com/imajumder/codecursor/actions/workflows/ci.yml/badge.svg)](https://github.com/imajumder/codecursor/actions/workflows/ci.yml)
+[Latest release](https://github.com/imajumder/codecursor/releases/latest)
 
 CodeCursor is a local-first developer intelligence platform for Windows. Point it at a repository and it builds a
 Repository Intelligence Graph: every file, symbol, import and dependency edge, resolved with explicit provenance.
@@ -41,24 +41,35 @@ numbers you see in the UI are the numbers the analysers computed.
 | Read-only SQL | One SELECT or CTE per query, enforced by keyword, `sqlite3_stmt_readonly` and `PRAGMA query_only` |
 | Exports | Snapshot, findings and time-lapse as JSON, CSV or Markdown |
 | Alerts | Watchlist thresholds and health score crossings surfaced as in-app notifications |
+| Interface | Thirteen-screen desktop workspace with a command palette, keyboard navigation, a resizable sidebar, persisted selections, dark and light themes |
+| Architecture rules | Versioned `.codecursor/architecture.toml` policy with layers and nine rule categories, validated in Rust and evaluated against the dependency graph, in the desktop and `codecursor architecture-check` |
+| Change Radar | Potential impact of uncommitted, staged or revision-range changes: dependents by depth, cycles, architecture violations, churn and candidate tests, with LCOV/Cobertura coverage import |
+| Incident investigation | Stack-trace parsing for six dialects, frame resolution against the index, and FACT / CORRELATION / HYPOTHESIS evidence |
+| Data Flow | Static detection of Express/Fastify routes, FastAPI/Flask decorators and fetch/axios client references, with literal client-to-endpoint matching |
+| Architecture drift | Metric timeline and frame comparison over the stored time-lapse: edge deltas, new and removed cycles, new and resolved policy violations |
 | Interface languages | English and Hindi resources behind one key lookup, switchable in Settings |
 | AI assistant | Answers grounded in a context bundle built from the index; uses a configured model provider or answers from the index alone and says which |
 
 ## Screens
 
-Overview, Architecture, Quality, Impact, Time-lapse, Ownership, Explorer, Search, Git history, Assistant, Documentation
-and Settings.
+Overview, Architecture, Architecture rules, Quality, Impact, Time-lapse, Ownership, Explorer, Search, Git history,
+Assistant, Documentation and Settings.
 
 The interface is built from one set of design tokens with a dark and a light theme; every chart, the graph and the
-code view read the same tokens, so switching the theme never leaves a panel unreadable. The sidebar collapses to
-icons (state is remembered), screens cross-fade in, and long reports are laid out as horizontal ribbons, tabbed
-panels and tables instead of one long column. There are no gradient textures anywhere.
+code view read the same tokens, so switching the theme never leaves a panel unreadable. The sidebar is resizable and
+collapses to icons, the repository and screen are remembered across restarts, screens cross-fade in, and long reports
+are laid out as tabbed panels, timelines and tables instead of one long column. There are no gradient textures
+anywhere. `ui/scripts/check-theme.mjs` keeps the two themes in token parity.
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+K` | Command palette: jump to any screen |
+| `Ctrl+K` | Command palette: screens, repositories, files and actions |
+| `Ctrl+1..9` | Jump to a screen |
+| `Ctrl+Shift+F` | Open search |
 | `Ctrl+B` | Collapse or expand the sidebar |
-| `Enter` | Open the highlighted file in the explorer (from a findings row) |
+| `F` | Fit the architecture graph |
+| `Esc` | Close an overlay, the palette or a filter |
+| `Enter` | Open the highlighted result or finding |
 
 ## Requirements
 
@@ -69,12 +80,11 @@ panels and tables instead of one long column. There are no gradient textures any
 
 ## Quick start
 
-The source lives at <https://github.com/imajumder/repothink> (the repository still carries its previous name; GitHub
-keeps the old URL redirecting if it is renamed to `codecursor`).
+The source lives at <https://github.com/imajumder/codecursor> (GitHub keeps the old `repothink` URL redirecting).
 
 ```powershell
-git clone https://github.com/imajumder/repothink.git
-cd repothink
+git clone https://github.com/imajumder/codecursor.git
+cd codecursor
 
 # 1. install the UI dependencies and build the frontend
 cd ui

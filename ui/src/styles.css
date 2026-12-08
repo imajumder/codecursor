@@ -5,18 +5,22 @@
 @layer base {
   :root {
     color-scheme: dark;
-    --canvas: 220 22% 7%;
-    --surface: 220 19% 10%;
-    --raised: 220 17% 13%;
-    --line: 220 13% 21%;
-    --ink: 220 14% 94%;
-    --muted: 220 9% 62%;
-    --primary: 211 92% 62%;
-    --accent: 264 72% 72%;
-    --success: 152 58% 52%;
-    --warning: 36 92% 60%;
-    --danger: 0 78% 64%;
-    --shadow: 0 1px 2px hsl(220 40% 2% / 0.45);
+    /* Surfaces: canvas (window) < surface (workspace) < raised (panel) < elevated (control). */
+    --canvas: 230 3% 7%;
+    --surface: 227 4% 10%;
+    --raised: 225 6% 13%;
+    --elevated: 224 9% 16%;
+    --line: 223 13% 22%;
+    --ink: 220 13% 91%;
+    --muted: 221 11% 62%;
+    --primary: 220 88% 67%;
+    --accent: 276 73% 66%;
+    --purple: 276 73% 66%;
+    --success: 158 71% 46%;
+    --warning: 38 90% 61%;
+    --danger: 349 84% 63%;
+    --info: 220 88% 67%;
+    --shadow: 0 1px 2px hsl(230 30% 2% / 0.5);
   }
 
   [data-theme="light"] {
@@ -24,14 +28,17 @@
     --canvas: 220 27% 97%;
     --surface: 0 0% 100%;
     --raised: 0 0% 100%;
+    --elevated: 220 20% 94%;
     --line: 220 16% 88%;
     --ink: 222 26% 14%;
     --muted: 220 10% 44%;
-    --primary: 214 90% 46%;
-    --accent: 262 62% 52%;
-    --success: 152 62% 31%;
+    --primary: 220 88% 52%;
+    --accent: 276 55% 50%;
+    --purple: 276 55% 50%;
+    --success: 158 62% 31%;
     --warning: 30 92% 36%;
-    --danger: 0 68% 47%;
+    --danger: 349 68% 47%;
+    --info: 220 88% 52%;
     --shadow: 0 1px 2px hsl(220 40% 20% / 0.07), 0 1px 3px hsl(220 40% 20% / 0.05);
   }
 
@@ -39,15 +46,32 @@
   body,
   #root {
     height: 100%;
+    /* The shell owns its scrolling; the window itself never rubber-bands. */
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  /* No scroll chaining or bounce in any nested pane or tab. */
+  * {
+    overscroll-behavior: none;
   }
 
   body {
     margin: 0;
     background-color: hsl(var(--canvas));
     color: hsl(var(--ink));
-    font-family: Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-    font-size: 14px;
+    font-family: Geist, "Geist Sans", Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    font-size: 13px;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  code,
+  pre,
+  kbd,
+  samp,
+  .font-mono {
+    font-family: "Geist Mono", "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
   }
 
   ::selection {
@@ -86,66 +110,74 @@
 
 @layer components {
   .panel {
-    @apply rounded-lg border border-line bg-card;
+    @apply rounded-[9px] border border-line bg-card;
     box-shadow: var(--shadow);
   }
   .panel-pad {
-    @apply rounded-lg border border-line bg-card p-4;
+    @apply rounded-[9px] border border-line bg-card p-4;
     box-shadow: var(--shadow);
   }
   .section-head {
-    @apply flex items-center justify-between gap-3 border-b border-line px-4 py-2.5;
+    @apply flex items-center justify-between gap-3 border-b border-line px-4 py-2;
   }
+  /* Small metadata label: sentence case, tightened tracking. Uppercase is
+     reserved for the navigation groups and a few overlines. */
   .eyebrow {
-    @apply text-[11px] font-medium uppercase tracking-[0.09em] text-muted;
+    @apply text-[11px] font-semibold tracking-[0.01em] text-muted;
+  }
+  .overline {
+    @apply text-[10px] font-semibold uppercase tracking-[0.1em] text-muted/80;
   }
   .chip {
-    @apply inline-flex items-center gap-1 rounded border border-line px-1.5 py-0.5 font-mono text-[11px] text-muted;
+    @apply inline-flex items-center gap-1 rounded border border-line bg-elevated/40 px-1.5 py-0.5 font-mono text-[11px] text-muted;
   }
   .btn {
-    @apply inline-flex items-center gap-1.5 rounded-md border border-line bg-card px-2.5 py-1.5 text-[13px] text-ink transition-colors duration-150 hover:border-muted/40 hover:bg-sidebar disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex h-[34px] items-center gap-1.5 rounded-[7px] border border-line bg-transparent px-3 text-[13px] text-ink transition-colors duration-150 hover:border-muted/40 hover:bg-elevated active:bg-elevated/70 disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-primary {
-    @apply inline-flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-[13px] font-medium text-white transition-all duration-150 hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex h-[34px] items-center gap-1.5 rounded-[7px] bg-primary px-3 text-[13px] font-medium text-white transition-all duration-150 hover:brightness-110 active:brightness-95 disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-ghost {
-    @apply inline-flex items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-card hover:text-ink;
+    @apply inline-flex items-center justify-center rounded-[7px] text-muted transition-colors duration-150 hover:bg-elevated hover:text-ink active:bg-elevated/70;
   }
   .input {
-    @apply w-full rounded-md border border-line bg-card px-2.5 py-1.5 text-[13px] text-ink outline-none transition-colors duration-150 placeholder:text-muted focus:border-primary;
+    @apply w-full rounded-[7px] border border-line bg-elevated/60 px-2.5 py-1.5 text-[13px] text-ink outline-none transition-colors duration-150 placeholder:text-muted focus:border-primary;
   }
   .label {
-    @apply mb-1 block text-[11px] font-medium uppercase tracking-[0.09em] text-muted;
+    @apply mb-1 block text-[11px] font-semibold tracking-[0.01em] text-muted;
   }
   .table-row {
-    @apply border-b border-line/70 text-[13px] transition-colors duration-150 hover:bg-sidebar/70;
+    @apply border-b border-line/70 text-[13px] transition-colors duration-150 hover:bg-elevated/50;
   }
   .nav-item {
-    @apply relative flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] text-muted transition-colors duration-150 hover:bg-card hover:text-ink;
+    @apply relative flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-1.5 text-[13px] text-muted transition-colors duration-150 hover:bg-elevated/60 hover:text-ink;
   }
   .nav-item-active {
-    @apply bg-card text-ink;
+    @apply bg-elevated text-ink;
   }
   .kbd {
     @apply inline-flex min-w-[18px] items-center justify-center rounded border border-line bg-canvas px-1 py-0.5 font-mono text-[10px] text-muted;
   }
   .segmented {
-    @apply inline-flex items-center gap-0.5 rounded-md border border-line bg-card p-0.5;
+    @apply inline-flex items-center gap-0.5 rounded-[7px] border border-line bg-card p-0.5;
   }
   .segmented-item {
-    @apply rounded px-2 py-1 text-[12px] text-muted transition-colors duration-150 hover:text-ink;
+    @apply rounded-[5px] px-2 py-1 text-[12px] text-muted transition-colors duration-150 hover:text-ink;
   }
   .segmented-item-active {
-    @apply bg-canvas text-ink;
+    @apply bg-elevated text-ink;
   }
   .stat-tile {
-    @apply flex flex-col justify-between rounded-lg border border-line bg-card px-4 py-3;
+    @apply flex flex-col justify-between rounded-[9px] border border-line bg-card px-3.5 py-3;
     box-shadow: var(--shadow);
-    transition: border-color 150ms ease, transform 150ms ease;
+    transition: border-color 150ms ease;
   }
   .stat-tile:hover {
     @apply border-muted/40;
-    transform: translateY(-1px);
+  }
+  .tooltip {
+    @apply pointer-events-none absolute z-50 rounded-[6px] border border-line bg-elevated px-2 py-1 text-[11px] text-ink;
+    box-shadow: 0 8px 24px hsl(230 30% 2% / 0.45);
   }
 }
 
@@ -156,5 +188,8 @@
   }
   .no-scrollbar::-webkit-scrollbar {
     display: none;
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
   }
 }

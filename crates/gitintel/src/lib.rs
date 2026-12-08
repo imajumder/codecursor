@@ -289,6 +289,10 @@ pub fn changed_files(root: &Path, base: &str, head: &str) -> Result<Vec<GitPathC
         root,
         &["diff", "--name-status", "--no-renames", &base, &head],
     )?;
+    Ok(parse_diff_changes(&output))
+}
+
+fn parse_diff_changes(output: &str) -> Vec<GitPathChange> {
     let mut changes = Vec::new();
     for line in output.lines() {
         let mut parts = line.splitn(2, '\t');
@@ -309,7 +313,24 @@ pub fn changed_files(root: &Path, base: &str, head: &str) -> Result<Vec<GitPathC
         });
     }
     changes.sort_by(|left, right| left.path.cmp(&right.path));
-    Ok(changes)
+    changes
+}
+
+/// Paths with uncommitted changes: the working tree against the index, or the
+/// index against HEAD when `staged` is true.
+///
+/// Untracked files are not listed, because `git diff` only reports tracked
+/// paths; this is documented rather than guessed around.
+pub fn working_tree_changes(root: &Path, staged: bool) -> Result<Vec<GitPathChange>> {
+    if !git_available() {
+        return Err(GitError::NotAvailable);
+    }
+    let mut arguments = vec!["diff", "--name-status", "--no-renames"];
+    if staged {
+        arguments.push("--cached");
+    }
+    let output = run_git(root, &arguments)?;
+    Ok(parse_diff_changes(&output))
 }
 
 fn parse_numstat(output: &str) -> Vec<GitCommit> {

@@ -5,7 +5,7 @@ use codecursor_sqlite::{Row, Value};
 use crate::types::{
     CoChange, CommitFileRecord, CommitRecord, EdgeRecord, FileFilter, FileRecord, FileSort,
     FindingRecord, HistoryFrame, HistoryMeta, HistorySkip, HotFile, ImportRecord, LanguageStat,
-    RepositoryCounts, SymbolRecord,
+    RelationshipRecord, RepositoryCounts, SymbolRecord,
 };
 use crate::{Database, Result};
 
@@ -332,6 +332,60 @@ impl Database {
                 line: row.int(3)? as u32,
                 message: row.text(4)?,
                 detail: row.text(5)?,
+            })
+        })?)
+    }
+
+    /// Typed relationships for a repository, optionally narrowed by source
+    /// identity or relation. Always bounded by `limit`.
+    pub fn relationships(
+        &self,
+        repository_id: i64,
+        source_kind: Option<&str>,
+        source_ref: Option<&str>,
+        relation: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<RelationshipRecord>> {
+        let mut sql = String::from(
+            "SELECT id, run_id, source_kind, source_ref, target_kind, target_ref, relation,
+                    detection, source_path, start_line, end_line, analyzer, analyzer_version,
+                    resolution, confidence, first_seen, last_seen
+             FROM semantic_relationships WHERE repository_id = ?1",
+        );
+        let mut params = vec![Value::Integer(repository_id)];
+        if let Some(kind) = source_kind {
+            sql.push_str(" AND source_kind = ?");
+            params.push(Value::Text(kind.to_string()));
+        }
+        if let Some(reference) = source_ref {
+            sql.push_str(" AND source_ref = ?");
+            params.push(Value::Text(reference.to_string()));
+        }
+        if let Some(relation) = relation {
+            sql.push_str(" AND relation = ?");
+            params.push(Value::Text(relation.to_string()));
+        }
+        sql.push_str(" ORDER BY relation, source_ref, start_line, target_ref LIMIT ?");
+        params.push(Value::Integer(limit.clamp(1, 5000) as i64));
+        Ok(self.connection.query_all(&sql, &params, |row| {
+            Ok(RelationshipRecord {
+                id: row.int(0)?,
+                run_id: row.get_opt(1)?,
+                source_kind: row.text(2)?,
+                source_ref: row.text(3)?,
+                target_kind: row.text(4)?,
+                target_ref: row.text(5)?,
+                relation: row.text(6)?,
+                detection: row.text(7)?,
+                source_path: row.opt_text(8)?,
+                start_line: row.get_opt::<i64>(9)?.map(|value| value as u32),
+                end_line: row.get_opt::<i64>(10)?.map(|value| value as u32),
+                analyzer: row.text(11)?,
+                analyzer_version: row.text(12)?,
+                resolution: row.text(13)?,
+                confidence: row.text(14)?,
+                first_seen: row.text(15)?,
+                last_seen: row.text(16)?,
             })
         })?)
     }

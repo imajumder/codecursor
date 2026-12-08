@@ -1,0 +1,10 @@
+[package]
+name = "codecursor-architecture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+toml = "1"
+codecursor-scanner = { workspace = true }

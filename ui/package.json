@@ -1,7 +1,7 @@
 {
   "name": "codecursor-ui",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.6.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,7 +11,8 @@
     "test": "node scripts/check-contract.mjs",
     "check:contract": "node scripts/check-contract.mjs",
     "check:i18n": "node scripts/check-i18n.mjs",
-    "verify": "node scripts/check-contract.mjs && node scripts/check-i18n.mjs && tsc --noEmit && vite build"
+    "check:theme": "node scripts/check-theme.mjs",
+    "verify": "node scripts/check-contract.mjs && node scripts/check-i18n.mjs && node scripts/check-theme.mjs && tsc --noEmit && vite build"
   },
   "dependencies": {
     "@monaco-editor/react": "4.6.0",

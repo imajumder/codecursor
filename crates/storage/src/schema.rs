@@ -5,12 +5,19 @@
 //! Version 2 adds the sampled dependency history that drives the time-lapse.
 //! Version 3 adds workspaces, per repository settings, the incremental parse
 //! cache, check baselines, the watchlist and the health score of each run.
+//! Version 4 adds the typed semantic relationship layer with evidence and
+//! provenance on top of the existing import graph.
 
 /// Current schema version written to PRAGMA user_version.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// Ordered migrations. Each entry is applied once and recorded in user_version.
-pub const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1), (2, MIGRATION_2), (3, MIGRATION_3)];
+pub const MIGRATIONS: &[(i64, &str)] = &[
+    (1, MIGRATION_1),
+    (2, MIGRATION_2),
+    (3, MIGRATION_3),
+    (4, MIGRATION_4),
+];
 
 const MIGRATION_1: &str = r#"
 CREATE TABLE repositories (
@@ -261,4 +268,40 @@ CREATE TABLE watchlist_state (
 -- detected between two runs without recomputing the index.
 ALTER TABLE index_runs ADD COLUMN health_score INTEGER;
 ALTER TABLE index_runs ADD COLUMN reused_files INTEGER NOT NULL DEFAULT 0;
+"#;
+
+// Typed relationships between existing entities (files, symbols, external
+// packages) with the evidence that established each one. Entities are
+// referenced by kind and identity, never copied, so the file and symbol tables
+// stay the single source of truth.
+const MIGRATION_4: &str = r#"
+CREATE TABLE semantic_relationships (
+    id INTEGER PRIMARY KEY,
+    repository_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+    run_id INTEGER,
+    source_kind TEXT NOT NULL,
+    source_ref TEXT NOT NULL,
+    target_kind TEXT NOT NULL,
+    target_ref TEXT NOT NULL,
+    relation TEXT NOT NULL,
+    detection TEXT NOT NULL,
+    source_path TEXT,
+    start_line INTEGER,
+    end_line INTEGER,
+    analyzer TEXT NOT NULL,
+    analyzer_version TEXT NOT NULL,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    resolution TEXT NOT NULL,
+    confidence TEXT NOT NULL,
+    UNIQUE(repository_id, source_kind, source_ref, target_kind, target_ref,
+           relation, source_path, start_line)
+);
+
+CREATE INDEX semantic_relationships_source
+    ON semantic_relationships(repository_id, source_kind, source_ref);
+CREATE INDEX semantic_relationships_target
+    ON semantic_relationships(repository_id, target_kind, target_ref);
+CREATE INDEX semantic_relationships_relation
+    ON semantic_relationships(repository_id, relation);
 "#;

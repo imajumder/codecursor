@@ -631,3 +631,188 @@ fn runs_read_only_sql_and_rejects_writes() {
         "nothing was deleted"
     );
 }
+
+#[test]
+fn architecture_policy_is_validated_saved_and_evaluated() {
+    let (_temp, service, repository_id) = indexed();
+
+    let missing = service.architecture_policy(repository_id).expect("policy");
+    assert!(!missing.exists);
+    assert!(!missing.valid);
+
+    let invalid = service
+        .save_architecture_policy(
+            repository_id,
+            "[architecture]\nversion = 1\n[[rules]]\nid = \"x\"\nname = \"X\"\ntype = \"nope\"\n",
+        )
+        .expect("save attempt");
+    assert!(!invalid.valid);
+    assert!(!invalid.exists, "an invalid document is never written");
+    assert!(!invalid.diagnostics.is_empty());
+
+    let text = r#"
+[architecture]
+version = 1
+enforce_layers = true
+forbid_cycles = false
+
+[[layers]]
+id = "src"
+patterns = ["src/**"]
+
+[[rules]]
+id = "no-cycles"
+name = "No cycles"
+type = "forbid_cycles"
+severity = "error"
+"#;
+    let saved = service
+        .save_architecture_policy(repository_id, text)
+        .expect("saved");
+    assert!(saved.exists);
+    assert!(saved.valid, "{:?}", saved.diagnostics);
+    assert_eq!(saved.policy.as_ref().expect("model").rules.len(), 1);
+
+    let check = service.architecture_check(repository_id).expect("checked");
+    assert!(check.edges > 0);
+    assert!(!check.report.passing(), "the fixture has an a <-> b cycle");
+    assert!(check
+        .report
+        .violations
+        .iter()
+        .any(|entry| entry.rule_id == "no-cycles"));
+}
+
+#[test]
+fn change_radar_reports_impact_of_uncommitted_changes() {
+    let (temp, service, repository_id) = indexed();
+    write(
+        temp.path(),
+        "src/a.ts",
+        "import { b } from \"./b\";\nexport function a() {\n  return b() + 1;\n}\n",
+    );
+    let coverage_path = temp.path().join("coverage.lcov");
+    std::fs::write(
+        &coverage_path,
+        "SF:src/a.ts\nDA:1,1\nDA:2,0\nDA:3,0\nend_of_record\n",
+    )
+    .expect("coverage report");
+
+    let coverage = service
+        .import_coverage(repository_id, &coverage_path)
+        .expect("coverage imported");
+    assert_eq!(
+        coverage.file("src/a.ts").expect("mapped").hit_lines,
+        vec![1],
+        "report paths are remapped onto indexed paths"
+    );
+
+    let radar = service
+        .change_radar(repository_id, None, None, false, 3, Some(&coverage))
+        .expect("radar");
+    assert_eq!(radar.scope, "working_tree");
+    assert!(radar
+        .changed
+        .iter()
+        .any(|entry| entry.path == "src/a.ts" && entry.change_type == "modified"));
+    assert_eq!(radar.direct, 1, "b.ts imports a.ts");
+    assert!(radar
+        .affected
+        .iter()
+        .any(|entry| entry.path == "src/b.ts" && entry.depth == 1));
+    assert_eq!(
+        radar.classification, "critical",
+        "the a <-> b cycle lies on the path"
+    );
+    assert_eq!(
+        radar
+            .coverage
+            .as_ref()
+            .expect("coverage summary")
+            .changed_missed,
+        2
+    );
+    assert!(radar
+        .limitations
+        .iter()
+        .any(|line| line.contains("architecture policy")));
+}
+
+#[test]
+fn incident_mode_resolves_frames_and_classifies_evidence() {
+    let (_temp, service, repository_id) = indexed();
+    let trace = "Traceback (most recent call last):\n  File \"src/a.ts\", line 2, in a\n    return b()\n  File \"missing/file.ts\", line 9, in gone\nRuntimeError: boom\n";
+    let view = service
+        .investigate(repository_id, trace)
+        .expect("investigated");
+
+    assert_eq!(view.frames.len(), 2);
+    let first = &view.frames[0];
+    assert_eq!(first.status, "resolved");
+    assert_eq!(first.file.as_deref(), Some("src/a.ts"));
+    assert_eq!(first.symbol.as_deref(), Some("a"));
+    assert!(first.dependents.contains(&"src/b.ts".to_string()));
+    assert!(!first.source.is_empty(), "source context is included");
+    assert!(first.source.iter().any(|line| line.is_frame));
+    assert!(first.evidence.iter().any(|entry| entry.category == "FACT"));
+    assert!(first
+        .evidence
+        .iter()
+        .any(|entry| entry.category == "CORRELATION"));
+
+    assert_eq!(view.frames[1].status, "unresolved");
+    assert_eq!(view.resolved, 1);
+    assert_eq!(view.unresolved, 1);
+    assert!(view.error.unwrap_or_default().contains("RuntimeError"));
+}
+
+#[test]
+fn drift_compares_stored_frames() {
+    use codecursor_app::HistoryFrame;
+
+    let (_temp, service, repository_id) = indexed();
+    let frame = |ordinal: u32, edges: Vec<(&str, &str)>, cycle: u32| HistoryFrame {
+        ordinal,
+        commit_sha: format!("sha{ordinal}"),
+        committed_at: format!("2024-01-0{}T00:00:00Z", ordinal + 1),
+        summary: format!("commit {ordinal}"),
+        node_count: 2,
+        edge_count: edges.len() as u32,
+        cycle_count: cycle,
+        cycle_members: cycle * 2,
+        health: 90 - ordinal,
+        nodes: vec!["src/a.ts".into(), "src/b.ts".into()],
+        edges: edges
+            .into_iter()
+            .map(|(source, target)| (source.to_string(), target.to_string()))
+            .collect(),
+        truncated: false,
+    };
+    service
+        .database()
+        .replace_history(
+            repository_id,
+            &[
+                frame(0, vec![("src/a.ts", "src/b.ts")], 0),
+                frame(
+                    1,
+                    vec![("src/a.ts", "src/b.ts"), ("src/b.ts", "src/a.ts")],
+                    1,
+                ),
+            ],
+            2,
+            &[],
+        )
+        .expect("history stored");
+
+    let view = service.drift(repository_id, None, None).expect("drift");
+    assert_eq!(view.frames.len(), 2);
+    assert!(!view.policy_evaluated, "the fixture has no policy");
+    let comparison = view.comparison.expect("comparison");
+    assert_eq!(comparison.from, 0);
+    assert_eq!(comparison.to, 1);
+    assert_eq!(comparison.edges_added, 1);
+    assert_eq!(comparison.new_cycle_total, 1);
+    assert_eq!(comparison.health_delta, -1);
+    assert!(comparison.new_cycles[0].contains(&"src/a.ts".to_string()));
+}

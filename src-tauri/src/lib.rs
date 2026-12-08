@@ -13,6 +13,7 @@ use codecursor_app::{
     RepositorySummary, SearchOutcome, SqlQueryResult,
 };
 use codecursor_app::alerts::{AlertView, WatchlistInput};
+use codecursor_app::architecture::{ArchitectureCheckView, ArchitecturePolicyView};
 use codecursor_app::export::{ExportFormat, ExportKind};
 use codecursor_app::settings::RepositorySettings;
 use codecursor_indexer::{IndexOptions, IndexReport};
@@ -429,6 +430,37 @@ fn repository_quality(state: State<'_, AppState>, repository_id: i64) -> Command
 }
 
 #[tauri::command(rename_all = "camelCase")]
+fn architecture_policy(
+    state: State<'_, AppState>,
+    repository_id: i64,
+) -> CommandResult<ArchitecturePolicyView> {
+    service(&state)?
+        .architecture_policy(repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn save_architecture_policy(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    text: String,
+) -> CommandResult<ArchitecturePolicyView> {
+    service(&state)?
+        .save_architecture_policy(repository_id, &text)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn architecture_check(
+    state: State<'_, AppState>,
+    repository_id: i64,
+) -> CommandResult<ArchitectureCheckView> {
+    service(&state)?
+        .architecture_check(repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
 fn repository_git(
     state: State<'_, AppState>,
     repository_id: i64,
@@ -625,6 +657,7 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
         log_line(&format!("webview data directory: {}", candidate.display()));
         match builder.data_directory(candidate.clone()).build() {
             Ok(window) => {
+                let _ = window.maximize();
                 let _ = window.show();
                 let _ = window.set_focus();
                 log_line(&format!(
@@ -819,6 +852,9 @@ pub fn run() {
             repository_alerts,
             save_watchlist,
             repository_quality,
+            architecture_policy,
+            save_architecture_policy,
+            architecture_check,
             repository_git,
             ask_repository,
             ai_config,
