@@ -57,6 +57,7 @@ fn payload() -> IndexPayload {
                 package: None,
                 target: Some("src/math.ts".into()),
                 detail: "extension probe .ts".into(),
+                names: vec!["add".into()],
             },
             IndexedImport {
                 path: "src/index.ts".into(),
@@ -67,6 +68,7 @@ fn payload() -> IndexPayload {
                 package: Some("react".into()),
                 target: None,
                 detail: "bare specifier".into(),
+                names: vec!["useState".into()],
             },
         ],
         edges: vec![IndexedEdge {
@@ -400,7 +402,14 @@ fn upgrades_a_version_one_database_in_place() {
     database
         .connection()
         .execute_batch(
-            "DROP TABLE semantic_relationships;
+            "ALTER TABLE imports DROP COLUMN names_json;
+                 DROP TABLE architecture_evaluations;
+                 DROP TABLE coverage_line_records;
+                 DROP TABLE coverage_file_records;
+                 DROP TABLE coverage_imports;
+                 DROP TABLE investigation_evidence;
+                 DROP TABLE saved_investigations;
+                 DROP TABLE semantic_relationships;
                  DROP TABLE watchlist_state;
              DROP TABLE watchlist;
              DROP TABLE check_baselines;
@@ -453,7 +462,14 @@ fn an_upgraded_database_accepts_new_writes() {
         database
             .connection()
             .execute_batch(
-                "DROP TABLE semantic_relationships;
+                "ALTER TABLE imports DROP COLUMN names_json;
+                 DROP TABLE architecture_evaluations;
+                 DROP TABLE coverage_line_records;
+                 DROP TABLE coverage_file_records;
+                 DROP TABLE coverage_imports;
+                 DROP TABLE investigation_evidence;
+                 DROP TABLE saved_investigations;
+                 DROP TABLE semantic_relationships;
                  DROP TABLE watchlist_state;
                  DROP TABLE watchlist;
                  DROP TABLE check_baselines;
@@ -568,7 +584,16 @@ fn upgrades_a_version_three_database_to_the_relationship_layer() {
         .expect("stored");
     database
         .connection()
-        .execute_batch("DROP TABLE semantic_relationships;")
+        .execute_batch(
+            "ALTER TABLE imports DROP COLUMN names_json;
+                 DROP TABLE architecture_evaluations;
+                 DROP TABLE coverage_line_records;
+                 DROP TABLE coverage_file_records;
+                 DROP TABLE coverage_imports;
+                 DROP TABLE investigation_evidence;
+                 DROP TABLE saved_investigations;
+                 DROP TABLE semantic_relationships;",
+        )
         .expect("v4 table dropped");
     set_user_version(database.connection(), 3).expect("downgraded to version 3");
 
@@ -711,6 +736,40 @@ fn relationship_refresh_preserves_first_seen_and_drops_stale_rows() {
 }
 
 #[test]
+fn upgrades_a_version_four_database_to_saved_investigations() {
+    let (database, repository_id) = database();
+    database
+        .store_index(repository_id, &payload())
+        .expect("stored");
+    database
+        .connection()
+        .execute_batch(
+            "ALTER TABLE imports DROP COLUMN names_json;
+                 DROP TABLE architecture_evaluations;
+                 DROP TABLE coverage_line_records;
+                 DROP TABLE coverage_file_records;
+                 DROP TABLE coverage_imports;
+                 DROP TABLE investigation_evidence; DROP TABLE saved_investigations;",
+        )
+        .expect("v5 tables dropped");
+    set_user_version(database.connection(), 4).expect("downgraded to version 4");
+
+    assert_eq!(
+        database.migrate().expect("upgraded"),
+        schema::SCHEMA_VERSION
+    );
+    assert_eq!(
+        database.counts(repository_id).expect("counts").files,
+        3,
+        "existing rows survive the migration"
+    );
+    assert!(database
+        .investigations(repository_id, None, 10)
+        .expect("investigations readable")
+        .is_empty());
+}
+
+#[test]
 fn relationship_queries_are_bounded() {
     let (database, repository_id) = database();
     database
@@ -720,4 +779,89 @@ fn relationship_queries_are_bounded() {
         .relationships(repository_id, None, None, Some("contains"), 1)
         .expect("relationships");
     assert_eq!(rows.len(), 1, "the limit is honoured");
+}
+
+#[test]
+fn upgrades_a_version_five_database_to_coverage_imports() {
+    let (database, repository_id) = database();
+    database
+        .store_index(repository_id, &payload())
+        .expect("stored");
+    database
+        .connection()
+        .execute_batch(
+            "ALTER TABLE imports DROP COLUMN names_json;
+                 DROP TABLE architecture_evaluations;
+                 DROP TABLE coverage_line_records;
+             DROP TABLE coverage_file_records;
+             DROP TABLE coverage_imports;",
+        )
+        .expect("v6 tables dropped");
+    set_user_version(database.connection(), 5).expect("downgraded to version 5");
+
+    assert_eq!(
+        database.migrate().expect("upgraded"),
+        schema::SCHEMA_VERSION
+    );
+    assert_eq!(
+        database.counts(repository_id).expect("counts").files,
+        3,
+        "existing rows survive the migration"
+    );
+    assert!(database
+        .coverage_imports(repository_id, 10)
+        .expect("coverage readable")
+        .is_empty());
+}
+
+#[test]
+fn stores_coverage_imports_with_file_and_line_records() {
+    use codecursor_storage::types::{NewCoverageFile, NewCoverageImport};
+
+    let (database, repository_id) = database();
+    let input = NewCoverageImport {
+        format: "lcov".to_string(),
+        fingerprint: "abc123".to_string(),
+        revision: Some("sha".to_string()),
+        source_path: "coverage.lcov".to_string(),
+        file_count: 1,
+        lines_total: 2,
+        lines_hit: 1,
+        diagnostics_json: "[]".to_string(),
+        files: vec![NewCoverageFile {
+            path: "src/a.ts".to_string(),
+            report_path: "C:/ci/src/a.ts".to_string(),
+            remap_status: "mapped".to_string(),
+            lines_total: 2,
+            lines_hit: 1,
+            lines: vec![(1, 1), (2, 0)],
+        }],
+    };
+    let id = database
+        .store_coverage_import(repository_id, &input)
+        .expect("stored");
+    let stored = database
+        .coverage_import(id)
+        .expect("read")
+        .expect("present");
+    assert_eq!(stored.lines_total, 2);
+    assert_eq!(stored.revision.as_deref(), Some("sha"));
+    let files = database.coverage_files(id).expect("files");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].remap_status, "mapped");
+    assert_eq!(files[0].report_path, "C:/ci/src/a.ts");
+    let lines = database.coverage_lines(id, 100).expect("lines");
+    assert_eq!(lines.len(), 2);
+    assert_eq!(
+        database
+            .coverage_imports(repository_id, 10)
+            .expect("list")
+            .len(),
+        1
+    );
+    database.remove_repository(repository_id).expect("removed");
+    assert!(database
+        .coverage_imports(repository_id, 10)
+        .expect("list")
+        .is_empty());
 }

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 pub use context::{
     build_prompt, fallback_answer, ContextBundle, ContextCounts, ContextFile, ContextFinding,
-    ContextImport, ContextSymbol,
+    ContextImport, ContextInvestigation, ContextSymbol,
 };
 pub use http::{HttpError, HttpResponse};
 

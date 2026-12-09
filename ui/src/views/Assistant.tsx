@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { Bot, Check, Copy, Folder, RotateCcw, Send, User } from "lucide-react";
-import { api, errorMessage, type AssistantAnswer } from "../api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bot, Check, Copy, Folder, RotateCcw, Send, Trash2, User } from "lucide-react";
+import { api, errorMessage, type AssistantAnswer, type NewMessage } from "../api";
 import { Badge, ErrorBox, Section, Spinner } from "../components";
 import { useI18n } from "../i18n";
 import { highlightSnippet, type HighlightedLine } from "../monaco";
@@ -13,6 +13,7 @@ interface Turn {
   askedAt: string;
   answer: AssistantAnswer | null;
   error: string | null;
+  context: { kind: string; subject: string | null } | null;
 }
 
 type Segment =
@@ -192,7 +193,7 @@ function AnswerBody({ text }: { text: string }) {
   );
 }
 
-function TurnCard({ turn }: { turn: Turn }) {
+function TurnCard({ turn, onRetry }: { turn: Turn; onRetry: () => void }) {
   const { t } = useI18n();
   const selectFile = useApp((state) => state.selectFile);
   const setView = useApp((state) => state.setView);
@@ -239,10 +240,52 @@ function TurnCard({ turn }: { turn: Turn }) {
           ) : null}
         </header>
         <div className="px-3 py-2.5">
-          {turn.error ? <ErrorBox message={turn.error} /> : null}
+          {turn.error ? (
+            <div className="flex flex-col gap-2">
+              <ErrorBox message={turn.error} />
+              <button
+                type="button"
+                className="btn h-7 self-start px-2 text-[10.5px]"
+                onClick={onRetry}
+              >
+                <RotateCcw className="h-3 w-3" /> {t("assistant.retry")}
+              </button>
+            </div>
+          ) : null}
           {turn.answer ? (
             <>
               <AnswerBody text={turn.answer.text} />
+              {turn.answer.citations.length > 0 ? (
+                <div className="mt-3 border-t border-line/60 pt-2">
+                  <p className="mb-1 text-[10px] font-semibold text-muted">
+                    {t("assistant.citations")}
+                  </p>
+                  <div className="flex flex-wrap gap-1">
+                    {turn.answer.citations.slice(0, 12).map((citation) => (
+                      <button
+                        key={citation.kind + citation.path + citation.line}
+                        type="button"
+                        className="chip gap-1 hover:border-primary hover:text-ink"
+                        title={
+                          citation.line > 0
+                            ? citation.path + ":" + citation.line
+                            : citation.path
+                        }
+                        onClick={() => {
+                          selectFile(citation.path, citation.line || null);
+                          setView("explorer");
+                        }}
+                      >
+                        <span className="text-[9px] text-muted/80">{citation.kind}</span>
+                        <span className="max-w-[220px] truncate">
+                          {citation.path}
+                          {citation.line > 0 ? ":" + citation.line : ""}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               {turn.answer.sources.length > 0 ? (
                 <div className="mt-3 border-t border-line/60 pt-2">
                   <p className="mb-1 text-[10px] font-semibold text-muted">{t("assistant.sources")}</p>
@@ -280,20 +323,51 @@ function TurnCard({ turn }: { turn: Turn }) {
 }
 
 export default function Assistant({ repositoryId }: { repositoryId: number }) {
-  const [question, setQuestion] = useState("");
+  const prompt = useApp((state) => state.assistantPrompt);
+  const clearPrompt = useApp((state) => state.clearAssistantPrompt);
+  const [question, setQuestion] = useState(prompt?.question ?? "");
+  const [investigation, setInvestigation] = useState<{ kind: string; subject: string | null } | null>(
+    null,
+  );
   const [turns, setTurns] = useState<Turn[]>([]);
+  const queryClient = useQueryClient();
   const { t } = useI18n();
+
+  // A question handed over by another screen is consumed once, then cleared.
+  useEffect(() => {
+    if (!prompt) return;
+    setQuestion(prompt.question);
+    setInvestigation(prompt.kind ? { kind: prompt.kind, subject: prompt.subject } : null);
+    clearPrompt();
+  }, [prompt, clearPrompt]);
   const config = useQuery({ queryKey: ["ai-config"], queryFn: api.aiConfig });
   const repositories = useQuery({ queryKey: ["repositories"], queryFn: api.listRepositories });
   const repository = repositories.data?.find((entry) => entry.repository.id === repositoryId)?.repository;
 
   const ask = useMutation({
-    mutationFn: (value: string) => api.ask(repositoryId, value),
-    onMutate: (value) => {
+    mutationFn: (request: {
+      question: string;
+      context: { kind: string; subject: string | null } | null;
+    }) =>
+      api.ask(
+        repositoryId,
+        request.question,
+        request.context?.kind ?? null,
+        request.context?.subject ?? null,
+      ),
+    onSettled: () => setInvestigation(null),
+    onMutate: (request) => {
       const id = Date.now();
       setTurns((current) => [
         ...current,
-        { id, question: value, askedAt: new Date().toISOString(), answer: null, error: null },
+        {
+          id,
+          question: request.question,
+          askedAt: new Date().toISOString(),
+          answer: null,
+          error: null,
+          context: request.context,
+        },
       ]);
       setQuestion("");
       return { id };
@@ -314,10 +388,86 @@ export default function Assistant({ repositoryId }: { repositoryId: number }) {
     },
   });
 
+  const saved = useQuery({
+    queryKey: ["conversations", repositoryId],
+    queryFn: () => api.conversations(repositoryId),
+  });
+  const saveConversation = useMutation({
+    mutationFn: () => {
+      const messages: NewMessage[] = [];
+      for (const turn of turns) {
+        messages.push({
+          role: "user",
+          content: turn.question,
+          context_json: turn.context ? JSON.stringify(turn.context) : "{}",
+        });
+        if (turn.answer) {
+          messages.push({ role: "assistant", content: turn.answer.text, context_json: "{}" });
+        }
+      }
+      return api.saveConversation(
+        repositoryId,
+        turns[0]?.question.slice(0, 80) || t("assistant.untitled"),
+        messages,
+      );
+    },
+    onSuccess: () =>
+      void queryClient.invalidateQueries({ queryKey: ["conversations", repositoryId] }),
+  });
+  const reopenConversation = useMutation({
+    mutationFn: (id: number) => api.conversation(id),
+    onSuccess: (view) => {
+      if (!view) return;
+      const next: Turn[] = [];
+      let pending: Turn | null = null;
+      for (const message of view.messages) {
+        if (message.role === "user") {
+          pending = {
+            id: next.length + 1,
+            question: message.content,
+            askedAt: message.created_at,
+            answer: null,
+            error: null,
+            context: null,
+          };
+          next.push(pending);
+        } else if (message.role === "assistant" && pending) {
+          pending.answer = {
+            text: message.content,
+            fallback: true,
+            provider: null,
+            model: null,
+            latency_ms: 0,
+            context_chars: 0,
+            sources: [],
+            citations: [],
+          };
+          pending = null;
+        }
+      }
+      setTurns(next);
+    },
+  });
+  const removeConversation = useMutation({
+    mutationFn: (id: number) => api.deleteConversation(id),
+    onSuccess: () =>
+      void queryClient.invalidateQueries({ queryKey: ["conversations", repositoryId] }),
+  });
+  const preview = useMutation({
+    mutationFn: () =>
+      api.contextPreview(
+        repositoryId,
+        question.trim(),
+        investigation?.kind ?? null,
+        investigation?.subject ?? null,
+      ),
+  });
+
   function submit(value: string) {
     const trimmed = value.trim();
     if (!trimmed || ask.isPending) return;
-    ask.mutate(trimmed);
+    ask.mutate({ question: trimmed, context: investigation });
+    setInvestigation(null);
   }
 
   function jumpTo(id: number) {
@@ -403,6 +553,49 @@ export default function Assistant({ repositoryId }: { repositoryId: number }) {
               <RotateCcw className="h-3 w-3" /> {t("assistant.clear")}
             </button>
           ) : null}
+
+          <div className="border-t border-line">
+            <header className="flex items-center justify-between gap-2 px-3 py-1.5">
+              <span className="overline">{t("assistant.saved")}</span>
+              <button
+                type="button"
+                className="btn h-6 px-1.5 text-[10px]"
+                disabled={turns.length === 0 || saveConversation.isPending}
+                onClick={() => saveConversation.mutate()}
+              >
+                {t("assistant.saveConversation")}
+              </button>
+            </header>
+            {saved.data && saved.data.length > 0 ? (
+              <ul className="flex max-h-56 flex-col gap-0.5 overflow-y-auto p-1.5 pt-0">
+                {saved.data.map((entry) => (
+                  <li key={entry.id} className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      className="nav-item min-w-0 flex-1"
+                      onClick={() => reopenConversation.mutate(entry.id)}
+                    >
+                      <span className="min-w-0 flex-1 truncate text-[11px]">{entry.title}</span>
+                      <span className="shrink-0 font-mono text-[9px] text-muted">
+                        {entry.updated_at.slice(0, 10)}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost h-6 w-6 shrink-0"
+                      title={t("assistant.deleteConversation")}
+                      aria-label={t("assistant.deleteConversation")}
+                      onClick={() => removeConversation.mutate(entry.id)}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="px-3 pb-3 text-[10.5px] text-muted">{t("assistant.noSaved")}</p>
+            )}
+          </div>
         </aside>
 
         <div className="flex min-w-0 flex-col gap-3">
@@ -424,8 +617,59 @@ export default function Assistant({ repositoryId }: { repositoryId: number }) {
           ) : null}
 
           {turns.map((turn) => (
-            <TurnCard key={turn.id} turn={turn} />
+            <TurnCard
+              key={turn.id}
+              turn={turn}
+              onRetry={() => ask.mutate({ question: turn.question, context: turn.context })}
+            />
           ))}
+
+          {investigation ? (
+            <div className="flex items-center gap-2">
+              <span className="chip min-w-0">
+                <span className="shrink-0 text-muted">{investigation.kind}</span>
+                {investigation.subject ? (
+                  <span className="max-w-[320px] truncate font-mono text-[10px]">
+                    {investigation.subject}
+                  </span>
+                ) : null}
+              </span>
+              <button
+                type="button"
+                className="btn-ghost h-6 w-6"
+                title={t("assistant.clearContext")}
+                aria-label={t("assistant.clearContext")}
+                onClick={() => setInvestigation(null)}
+              >
+                <span className="text-[11px]">×</span>
+              </button>
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="btn h-7 px-2 text-[10.5px]"
+              disabled={!question.trim() || preview.isPending}
+              onClick={() => preview.mutate()}
+            >
+              {preview.isPending ? t("assistant.previewing") : t("assistant.previewContext")}
+            </button>
+            {preview.data ? (
+              <button
+                type="button"
+                className="btn-ghost h-7 px-1.5 text-[10px]"
+                onClick={() => preview.reset()}
+              >
+                {t("assistant.hideContext")}
+              </button>
+            ) : null}
+          </div>
+          {preview.data ? (
+            <pre className="max-h-56 overflow-auto rounded-[7px] border border-line bg-canvas p-2 font-mono text-[10px] leading-relaxed text-muted">
+              {preview.data}
+            </pre>
+          ) : null}
 
           <form
             className="panel sticky bottom-0 z-20 flex items-center gap-2 p-2"

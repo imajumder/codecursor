@@ -1,12 +1,31 @@
 # Project Status
 
-Last verified: this working tree (0.6.0), 2026-12-09, Windows x64, Rust 1.100.1 (MSVC), Node 24, cargo built with
+Last verified: this working tree (0.7.0), 2026-12-09, Windows x64, Rust 1.100.1 (MSVC), Node 24, cargo built with
 `--offline`. Every statement below was checked by running a command in this workspace unless it is listed under "not
 verified".
 
 In this sandbox the system temp directory is not writable by child processes, so the test and frontend commands were
 run with `TEMP`/`TMP` pointing at a folder inside the workspace. That is an environment restriction, not a project
 setting.
+
+## v0.7.0 release
+
+Investigation Intelligence, building on the 0.6.0 foundation:
+
+- Six new desktop workspaces: Change Radar, Incident Mode, Data Flow, Architecture Drift, Code Archaeology and Test
+  Intelligence (19 screens in total). The Architecture rules screen gained a visual layer/rule editor, layer
+  ordering, a Cytoscape layer graph and a three-panel inspector layout.
+- Schema v5 adds saved investigations and their evidence references; reports are marked historical when the index
+  moves on and are never silently refreshed.
+- The AI investigation layer assembles context from every module in Rust, cites only grounded evidence and uses a
+  hardened structured prompt; seven screens hand their investigation to the assistant.
+- Test Intelligence engine and the Code Archaeology service, with CLI commands `tests` and `archaeology`.
+- The window is undecorated with custom controls merged into the top bar, opens maximized, and the shell no longer
+  overscrolls. Monaco loads only the grammars the scanner can classify.
+- Navigation regrouped into Workspace / Understand / Investigate / Govern / Evolution / Analyze / Knowledge / System,
+  with an Intelligence Overview pulse on the home screen.
+- Deferred and documented in `docs/v0.7.0/`: coverage persistence and comparison, a standalone Investigations list,
+  deeper Data Flow chains, symbol-level archaeology and remote HTTPS model transport.
 
 ## v0.6.0 release
 
@@ -55,7 +74,7 @@ verified in this build:
 | Repository | <https://github.com/imajumder/codecursor> (public), branch `main` |
 | Line endings | `.gitattributes` stores text with LF (Windows scripts and installer markup with CRLF) |
 | Tags in this checkout | `v0.1.0`, `v0.2.0`, `v0.4.0` |
-| Version | `0.6.0` in the working tree (unreleased); the latest tag in this clone is `v0.4.0` |
+| Version | `0.7.0` in the working tree (unreleased); the latest tag in this clone is `v0.6.0` after the 0.6.0 release was tagged in this session |
 
 An earlier revision of this document claimed a `v0.3.0` release. No such tag exists in this checkout, so the claim
 is not repeated; the 0.3.0 features (time-lapse, removal simulation) are present in the working tree and covered by
@@ -66,18 +85,18 @@ on top of it.
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Workspace tests | `cargo test --workspace --offline` | **209 passed, 0 failed** (39 binaries) |
+| Workspace tests | `cargo test --workspace --offline` | **220 passed, 0 failed** (41 binaries) |
 | Desktop release | `cargo build --offline --release --features custom-protocol` in `src-tauri` | success |
 | Frontend type check | `npm run typecheck` in `ui` | success |
-| Frontend bundle | `npm run build` in `ui` | success: entry 239.34 kB (64.68 kB gzip), CSS 33.92 kB (6.81 gzip), react 163.59 kB, vendor 42.55 kB, graph 379.06 kB, charts 1 040.15 kB, monaco 2 760.11 kB plus its 230.61 kB worker |
-| Command contract | `node ui/scripts/check-contract.mjs` | 38 commands, 38 invocations, 38 return types, no drift |
-| Interface resources | `node ui/scripts/check-i18n.mjs` | 601 English keys, 601 Hindi keys; every statically referenced key exists (503 are found statically; `nav.*`, `view.*`, `severity.*` and the recommendation tables are resolved dynamically and reported as false positives) |
+| Frontend bundle | `npm run build` in `ui` | success: entry 352.90 kB (90.83 kB gzip), CSS 36.43 kB (7.15 gzip), react 165.57 kB, vendor 42.55 kB, graph 379.06 kB, charts 1 040.15 kB, monaco 2 355.33 kB (gzip 607.67) plus its 230.61 kB worker |
+| Command contract | `node ui/scripts/check-contract.mjs` | 56 commands, 56 invocations, 56 return types, no drift |
+| Interface resources | `node ui/scripts/check-i18n.mjs` | 918 English keys, 918 Hindi keys; every statically referenced key exists (790 are found statically; `nav.*`, `view.*`, `severity.*`, the recommendation tables and the quick-action labels are resolved dynamically and reported as false positives) |
 | Theme parity | `node ui/scripts/check-theme.mjs` | 15 custom tokens in both `:root` and `[data-theme="light"]` |
 | Formatting | `cargo fmt --all --check` | clean |
 | Lints | `cargo clippy --offline --workspace --all-targets` | clean, no warnings |
-| Version consistency | `node scripts/sync-version.mjs` | `0.6.0` everywhere (Cargo, Tauri, UI, NSIS, install.ps1) |
+| Version consistency | `node scripts/sync-version.mjs` | `0.7.0` everywhere (Cargo, Tauri, UI, NSIS, install.ps1) |
 | Installer build | `makensis scripts\installer.nsi` | success: `dist/CodeCursor-Setup-x64.exe` 3 760 699 bytes, SHA-256 `8AC87262774937EC92E163EB16B0A91A0C70BAFCA109E00BA9B4DDB8B5C8A376`, `dist/SHA256SUMS.txt` rewritten |
-| Installer build | `makensis scripts\installer.nsi` | success: `dist/CodeCursor-Setup-x64.exe` 3 866 159 bytes, SHA-256 `28E66BF47EC9FB194A2A05FA5994AD447C7E9F66BD1FF2B799E40BC80F7EC1DB`, `dist/SHA256SUMS.txt` rewritten |
+| Installer build | `makensis scripts\installer.nsi` | success: `dist/CodeCursor-Setup-x64.exe` 4 073 675 bytes, SHA-256 `8D8F88EC58E6D0186150804E74A011911466A8E48C6064BBCED2EA6DBDC3DD12`, `dist/SHA256SUMS.txt` rewritten |
 
 ### Test coverage added in 0.4.0
 

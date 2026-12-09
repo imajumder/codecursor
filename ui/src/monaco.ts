@@ -4,6 +4,24 @@ import type { Monaco } from "@monaco-editor/react";
 let pending: Promise<void> | null = null;
 let loaded: Monaco | null = null;
 
+// Only the grammars the scanner can classify. The full basic-languages
+// contribution bundle pulled in every Monaco language and dominated the
+// monaco chunk; anything not listed here still opens, as plain text.
+const LANGUAGE_CONTRIBUTIONS = [
+  import("monaco-editor/esm/vs/basic-languages/rust/rust.contribution"),
+  import("monaco-editor/esm/vs/basic-languages/typescript/typescript.contribution"),
+  import("monaco-editor/esm/vs/basic-languages/javascript/javascript.contribution"),
+  import("monaco-editor/esm/vs/basic-languages/python/python.contribution"),
+  import("monaco-editor/esm/vs/basic-languages/markdown/markdown.contribution"),
+  import("monaco-editor/esm/vs/basic-languages/css/css.contribution"),
+  import("monaco-editor/esm/vs/basic-languages/scss/scss.contribution"),
+  import("monaco-editor/esm/vs/basic-languages/html/html.contribution"),
+  import("monaco-editor/esm/vs/basic-languages/shell/shell.contribution"),
+  import("monaco-editor/esm/vs/basic-languages/yaml/yaml.contribution"),
+  import("monaco-editor/esm/vs/basic-languages/sql/sql.contribution"),
+  import("monaco-editor/esm/vs/basic-languages/ini/ini.contribution"),
+];
+
 /**
  * Loads the bundled Monaco build on demand. The editor is only used by the
  * Explorer, so keeping it out of the boot path means a problem inside Monaco
@@ -12,10 +30,10 @@ let loaded: Monaco | null = null;
 export function ensureMonaco(): Promise<void> {
   if (!pending) {
     pending = (async () => {
-      const [api, , workerModule] = await Promise.all([
+      const [api, workerModule] = await Promise.all([
         import("monaco-editor/esm/vs/editor/editor.api"),
-        import("monaco-editor/esm/vs/basic-languages/monaco.contribution"),
         import("monaco-editor/esm/vs/editor/editor.worker?worker"),
+        ...LANGUAGE_CONTRIBUTIONS,
       ]);
       const EditorWorker = workerModule.default;
       (globalThis as unknown as { MonacoEnvironment?: unknown }).MonacoEnvironment = {

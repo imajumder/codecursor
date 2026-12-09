@@ -1,7 +1,8 @@
 import { Component, type ReactNode } from "react";
-import { AlertTriangle, Info } from "lucide-react";
+import { AlertTriangle, Bot, Info } from "lucide-react";
 import { backendAvailable } from "./api";
 import { useI18n } from "./i18n";
+import { useApp } from "./store";
 
 export type Tone = "primary" | "secondary" | "success" | "warning" | "danger";
 
@@ -176,11 +177,70 @@ export function IconButton(props: {
   );
 }
 
+/**
+ * A source reference that opens Explorer, at the named line when one is known.
+ * Every screen uses this so evidence navigation behaves the same everywhere.
+ */
+export function SourceLink(props: {
+  path: string;
+  line?: number | null;
+  label?: string;
+  className?: string;
+}) {
+  const selectFile = useApp((state) => state.selectFile);
+  const setView = useApp((state) => state.setView);
+  const line = props.line && props.line > 0 ? props.line : null;
+  return (
+    <button
+      type="button"
+      className={
+        "min-w-0 truncate text-left font-mono text-[10.5px] text-muted transition-colors hover:text-primary " +
+        (props.className ?? "")
+      }
+      title={line ? props.path + ":" + line : props.path}
+      onClick={() => {
+        selectFile(props.path, line);
+        setView("explorer");
+      }}
+    >
+      {props.label ?? props.path}
+      {line ? ":" + line : ""}
+    </button>
+  );
+}
+
+/** Categorical confidence with a text label, so colour is never the only signal. */
+export function ConfidenceBadge(props: { value: string }) {
+  const tone =
+    props.value === "DIRECT" || props.value === "PARSED" || props.value === "OBSERVED"
+      ? "resolved"
+      : props.value === "INFERRED"
+        ? "warning"
+        : "external";
+  return <Badge tone={tone}>{props.value}</Badge>;
+}
+
+/** Hands a prepared question and its module context to the assistant. */
+export function AskAssistant(props: { question: string; kind?: string; subject?: string | null }) {
+  const { t } = useI18n();
+  const askAssistant = useApp((state) => state.askAssistant);
+  return (
+    <button
+      type="button"
+      className="btn h-7 gap-1 px-2 text-[10.5px]"
+      title={t("assistant.askFromHere")}
+      onClick={() => askAssistant(props.question, props.kind ?? null, props.subject ?? null)}
+    >
+      <Bot className="h-3 w-3" /> {t("assistant.ask")}
+    </button>
+  );
+}
+
 export function Empty(props: { title: string; message: string; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-line bg-card/60 px-6 py-12 text-center">
       <Info className="h-5 w-5 text-muted" />
-      <h3 className="text-[13px] font-semibold text-ink">{props.title}</h3>
+      <h2 className="text-[13px] font-semibold text-ink">{props.title}</h2>
       <p className="max-w-lg text-[11.5px] leading-relaxed text-muted">{props.message}</p>
       {props.action}
     </div>
@@ -208,7 +268,7 @@ export function BackendNotice() {
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
       <div>
         <p className="font-medium text-ink">{t("backend.notConnected")}</p>
-        <p className="text-[11.5px] text-muted">{t("backend.hint")}</p>
+        <p className="text-[11.5px] text-ink/85">{t("backend.hint")}</p>
       </div>
     </div>
   );

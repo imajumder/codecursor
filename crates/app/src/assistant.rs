@@ -4,10 +4,10 @@ use std::collections::BTreeSet;
 
 use codecursor_ai::{
     build_prompt, fallback_answer, AiClient, ContextBundle, ContextCounts, ContextFile,
-    ContextFinding, ContextImport, ContextSymbol,
+    ContextFinding, ContextImport, ContextInvestigation, ContextSymbol,
 };
 
-use crate::views::AssistantAnswer;
+use crate::views::{AssistantAnswer, AssistantCitation};
 use crate::{AppError, AppService, Result};
 
 impl AppService {
@@ -139,13 +139,27 @@ impl AppService {
 
     /// Answer a question about a repository, using a provider only when enabled.
     pub fn ask(&self, repository_id: i64, question: &str, limit: usize) -> Result<AssistantAnswer> {
+        self.ask_with_context(repository_id, question, limit, None)
+    }
+
+    /// Answer a question with investigation evidence assembled by another
+    /// module. The evidence is part of the same grounded bundle, so the
+    /// offline fallback sees it too.
+    pub fn ask_with_context(
+        &self,
+        repository_id: i64,
+        question: &str,
+        limit: usize,
+        investigation: Option<ContextInvestigation>,
+    ) -> Result<AssistantAnswer> {
         let trimmed = question.trim();
         if trimmed.is_empty() {
             return Err(AppError::Invalid(
                 "the question must not be empty".to_string(),
             ));
         }
-        let bundle = self.context_bundle(repository_id, trimmed, limit)?;
+        let mut bundle = self.context_bundle(repository_id, trimmed, limit)?;
+        bundle.investigation = investigation;
         let context_chars = bundle.render().chars().count();
         let mut sources: BTreeSet<String> = BTreeSet::new();
         for file in &bundle.files {
@@ -158,6 +172,38 @@ impl AppService {
             sources.insert(finding.path.clone());
         }
         let sources: Vec<String> = sources.into_iter().take(20).collect();
+        // Citations are built only from the bundle, so every one of them is a
+        // real indexed identity - a model can never introduce a path here.
+        let mut citations: Vec<AssistantCitation> = Vec::new();
+        let mut seen: BTreeSet<(String, u32)> = BTreeSet::new();
+        for symbol in &bundle.symbols {
+            if seen.insert((symbol.path.clone(), symbol.line)) {
+                citations.push(AssistantCitation {
+                    path: symbol.path.clone(),
+                    line: symbol.line,
+                    kind: "symbol".to_string(),
+                });
+            }
+        }
+        for finding in &bundle.findings {
+            if seen.insert((finding.path.clone(), finding.line)) {
+                citations.push(AssistantCitation {
+                    path: finding.path.clone(),
+                    line: finding.line,
+                    kind: "finding".to_string(),
+                });
+            }
+        }
+        for file in &bundle.files {
+            if seen.insert((file.path.clone(), 0)) {
+                citations.push(AssistantCitation {
+                    path: file.path.clone(),
+                    line: 0,
+                    kind: "file".to_string(),
+                });
+            }
+        }
+        citations.truncate(20);
 
         let config = self.ai_config()?;
         if config.enabled {
@@ -172,6 +218,7 @@ impl AppService {
                         latency_ms: completion.latency_ms,
                         context_chars,
                         sources,
+                        citations: citations.clone(),
                     });
                 }
                 Err(error) => {
@@ -188,6 +235,7 @@ impl AppService {
                         latency_ms: 0,
                         context_chars,
                         sources,
+                        citations: citations.clone(),
                     });
                 }
             }
@@ -201,6 +249,7 @@ impl AppService {
             latency_ms: 0,
             context_chars,
             sources,
+            citations,
         })
     }
 }

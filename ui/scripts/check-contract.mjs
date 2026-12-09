@@ -66,7 +66,7 @@ function comparable(type) {
     .replace(/Option<([^<>]*)>/g, "$1|null")
     .replace(/^\(\)$/, "void")
     .replace(/String/g, "string")
-    .replace(/bool/g, "boolean")
+    .replace(/\bbool\b/g, "boolean")
     .replace(/i64|u32|u64|usize|f64/g, "number");
 }
 

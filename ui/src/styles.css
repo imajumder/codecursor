@@ -126,7 +126,7 @@
     @apply text-[11px] font-semibold tracking-[0.01em] text-muted;
   }
   .overline {
-    @apply text-[10px] font-semibold uppercase tracking-[0.1em] text-muted/80;
+    @apply text-[10px] font-semibold uppercase tracking-[0.1em] text-muted;
   }
   .chip {
     @apply inline-flex items-center gap-1 rounded border border-line bg-elevated/40 px-1.5 py-0.5 font-mono text-[11px] text-muted;
@@ -178,6 +178,13 @@
   .tooltip {
     @apply pointer-events-none absolute z-50 rounded-[6px] border border-line bg-elevated px-2 py-1 text-[11px] text-ink;
     box-shadow: 0 8px 24px hsl(230 30% 2% / 0.45);
+  }
+  /* Undecorated window: the interface draws its own controls. */
+  .window-control {
+    @apply inline-flex h-8 w-10 items-center justify-center rounded-[6px] text-muted transition-colors duration-150 hover:bg-elevated hover:text-ink active:bg-elevated/70;
+  }
+  .window-control-close {
+    @apply hover:bg-danger hover:text-white;
   }
 }
 

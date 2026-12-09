@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "codecursor-ai"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "codecursor-app"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "codecursor-ai",
  "codecursor-architecture",
@@ -98,11 +98,12 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror",
+ "windows-sys",
 ]
 
 [[package]]
 name = "codecursor-architecture"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "codecursor-scanner",
  "serde",
@@ -111,7 +112,7 @@ dependencies = [
 
 [[package]]
 name = "codecursor-cli"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "codecursor-app",
  "codecursor-core",
@@ -125,7 +126,7 @@ dependencies = [
 
 [[package]]
 name = "codecursor-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "thiserror",
@@ -133,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "codecursor-gitintel"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "tempfile",
@@ -142,7 +143,7 @@ dependencies = [
 
 [[package]]
 name = "codecursor-graph"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "codecursor-core",
  "codecursor-resolver",
@@ -151,7 +152,7 @@ dependencies = [
 
 [[package]]
 name = "codecursor-indexer"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "codecursor-core",
  "codecursor-gitintel",
@@ -165,11 +166,12 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror",
+ "toml",
 ]
 
 [[package]]
 name = "codecursor-language"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "codecursor-core",
  "serde",
@@ -178,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "codecursor-quality"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "codecursor-core",
  "codecursor-graph",
@@ -190,7 +192,7 @@ dependencies = [
 
 [[package]]
 name = "codecursor-resolver"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "codecursor-core",
  "codecursor-language",
@@ -200,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "codecursor-scanner"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "codecursor-core",
  "serde",
@@ -211,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "codecursor-search"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "codecursor-storage",
  "serde",
@@ -221,14 +223,14 @@ dependencies = [
 
 [[package]]
 name = "codecursor-sqlite"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "codecursor-storage"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "chrono",
  "codecursor-sqlite",

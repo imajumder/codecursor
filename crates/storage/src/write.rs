@@ -6,7 +6,7 @@ use codecursor_sqlite::Value;
 
 use crate::types::{
     HistoryFrame, HistorySkip, IndexPayload, IndexRun, IndexRunCounters, IndexedCommit,
-    IndexedFinding,
+    IndexedFinding, NewArchitectureEvaluation, NewCoverageImport, NewInvestigation, NewMessage,
 };
 use crate::{now, Database, Result, StorageError};
 
@@ -180,8 +180,8 @@ impl Database {
                 .and_then(|target| file_ids.get(target).copied());
             connection.execute(
                 "INSERT INTO imports (repository_id, file_id, line, specifier, kind, status,
-                    package, target_file_id, detail)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    package, target_file_id, detail, names_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 &[
                     Value::Integer(repository_id),
                     Value::Integer(file_id),
@@ -198,6 +198,9 @@ impl Database {
                         None => Value::Null,
                     },
                     Value::Text(import.detail.clone()),
+                    Value::Text(
+                        serde_json::to_string(&import.names).unwrap_or_else(|_| "[]".to_string()),
+                    ),
                 ],
             )?;
             import_count += 1;
@@ -409,6 +412,246 @@ impl Database {
         Ok(findings.len())
     }
 
+    /// Saves an investigation and its evidence references atomically.
+    /// Returns the new investigation id.
+    pub fn save_investigation(&self, repository_id: i64, input: &NewInvestigation) -> Result<i64> {
+        let transaction = self.connection.transaction()?;
+        let connection = transaction.connection();
+        connection.execute(
+            "INSERT INTO saved_investigations (repository_id, kind, title, description,
+                 created_at, updated_at, revision, run_id, payload_version, payload_json)
+             VALUES (?1, ?2, ?3, ?4,
+                 strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+                 ?5, ?6, ?7, ?8)",
+            &[
+                Value::Integer(repository_id),
+                Value::Text(input.kind.clone()),
+                Value::Text(input.title.clone()),
+                Value::Text(input.description.clone()),
+                nullable_text(&input.revision),
+                nullable_integer(input.run_id),
+                Value::Integer(input.payload_version),
+                Value::Text(input.payload_json.clone()),
+            ],
+        )?;
+        let id = connection.last_insert_rowid();
+        for evidence in &input.evidence {
+            connection.execute(
+                "INSERT INTO investigation_evidence (investigation_id, evidence_type, path,
+                     start_line, end_line, symbol, commit_sha, relationship, classification, label)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                &[
+                    Value::Integer(id),
+                    Value::Text(evidence.evidence_type.clone()),
+                    nullable_text(&evidence.path),
+                    nullable_integer(evidence.start_line.map(i64::from)),
+                    nullable_integer(evidence.end_line.map(i64::from)),
+                    nullable_text(&evidence.symbol),
+                    nullable_text(&evidence.commit_sha),
+                    nullable_text(&evidence.relationship),
+                    Value::Text(evidence.classification.clone()),
+                    Value::Text(evidence.label.clone()),
+                ],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(id)
+    }
+
+    /// Updates the title and/or notes of a saved investigation. Returns false
+    /// when the id does not exist.
+    pub fn update_investigation(
+        &self,
+        id: i64,
+        title: Option<&str>,
+        description: Option<&str>,
+    ) -> Result<bool> {
+        if self.investigation(id)?.is_none() {
+            return Ok(false);
+        }
+        self.connection.execute(
+            "UPDATE saved_investigations SET
+                 title = COALESCE(?2, title),
+                 description = COALESCE(?3, description),
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = ?1",
+            &[
+                Value::Integer(id),
+                title
+                    .map(|value| Value::Text(value.to_string()))
+                    .unwrap_or(Value::Null),
+                description
+                    .map(|value| Value::Text(value.to_string()))
+                    .unwrap_or(Value::Null),
+            ],
+        )?;
+        Ok(true)
+    }
+
+    /// Deletes an investigation; its evidence rows cascade. Returns false when
+    /// the id does not exist.
+    pub fn delete_investigation(&self, id: i64) -> Result<bool> {
+        if self.investigation(id)?.is_none() {
+            return Ok(false);
+        }
+        self.connection.execute(
+            "DELETE FROM saved_investigations WHERE id = ?1",
+            &[Value::Integer(id)],
+        )?;
+        Ok(true)
+    }
+
+    /// Persists a coverage import with its file and line records atomically.
+    /// Returns the import id.
+    pub fn store_coverage_import(
+        &self,
+        repository_id: i64,
+        input: &NewCoverageImport,
+    ) -> Result<i64> {
+        let transaction = self.connection.transaction()?;
+        let connection = transaction.connection();
+        connection.execute(
+            "INSERT INTO coverage_imports (repository_id, format, fingerprint, revision, imported_at,
+                 source_path, file_count, lines_total, lines_hit, diagnostics_json)
+             VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?5, ?6, ?7, ?8, ?9)",
+            &[
+                Value::Integer(repository_id),
+                Value::Text(input.format.clone()),
+                Value::Text(input.fingerprint.clone()),
+                nullable_text(&input.revision),
+                Value::Text(input.source_path.clone()),
+                Value::Integer(i64::from(input.file_count)),
+                Value::Integer(i64::from(input.lines_total)),
+                Value::Integer(i64::from(input.lines_hit)),
+                Value::Text(input.diagnostics_json.clone()),
+            ],
+        )?;
+        let id = connection.last_insert_rowid();
+        for file in &input.files {
+            connection.execute(
+                "INSERT INTO coverage_file_records (import_id, path, report_path, remap_status,
+                     lines_total, lines_hit)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                &[
+                    Value::Integer(id),
+                    Value::Text(file.path.clone()),
+                    Value::Text(file.report_path.clone()),
+                    Value::Text(file.remap_status.clone()),
+                    Value::Integer(i64::from(file.lines_total)),
+                    Value::Integer(i64::from(file.lines_hit)),
+                ],
+            )?;
+            for (line, hits) in &file.lines {
+                connection.execute(
+                    "INSERT INTO coverage_line_records (import_id, file_path, line, hits)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    &[
+                        Value::Integer(id),
+                        Value::Text(file.path.clone()),
+                        Value::Integer(i64::from(*line)),
+                        Value::Integer(*hits as i64),
+                    ],
+                )?;
+            }
+        }
+        transaction.commit()?;
+        Ok(id)
+    }
+
+    /// Saves a conversation and its messages atomically. Returns its id.
+    pub fn save_conversation(
+        &self,
+        repository_id: i64,
+        title: &str,
+        messages: &[NewMessage],
+    ) -> Result<i64> {
+        let transaction = self.connection.transaction()?;
+        let connection = transaction.connection();
+        connection.execute(
+            "INSERT INTO ai_conversations (repository_id, title, created_at, updated_at)
+             VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+            &[Value::Integer(repository_id), Value::Text(title.to_string())],
+        )?;
+        let id = connection.last_insert_rowid();
+        for message in messages {
+            connection.execute(
+                "INSERT INTO ai_messages (conversation_id, role, content, context_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+                &[
+                    Value::Integer(id),
+                    Value::Text(message.role.clone()),
+                    Value::Text(message.content.clone()),
+                    Value::Text(message.context_json.clone()),
+                ],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(id)
+    }
+
+    /// Appends one message to an existing conversation. Returns false when the
+    /// conversation does not exist.
+    pub fn append_conversation_message(
+        &self,
+        conversation_id: i64,
+        message: &NewMessage,
+    ) -> Result<bool> {
+        if self.conversation(conversation_id)?.is_none() {
+            return Ok(false);
+        }
+        self.connection.execute(
+            "INSERT INTO ai_messages (conversation_id, role, content, context_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+            &[
+                Value::Integer(conversation_id),
+                Value::Text(message.role.clone()),
+                Value::Text(message.content.clone()),
+                Value::Text(message.context_json.clone()),
+            ],
+        )?;
+        self.connection.execute(
+            "UPDATE ai_conversations SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1",
+            &[Value::Integer(conversation_id)],
+        )?;
+        Ok(true)
+    }
+
+    /// Deletes a conversation and its messages. Returns false when it does not
+    /// exist.
+    pub fn delete_conversation(&self, id: i64) -> Result<bool> {
+        if self.conversation(id)?.is_none() {
+            return Ok(false);
+        }
+        self.connection.execute(
+            "DELETE FROM ai_conversations WHERE id = ?1",
+            &[Value::Integer(id)],
+        )?;
+        Ok(true)
+    }
+
+    /// Stores one architecture evaluation and returns its id.
+    pub fn store_architecture_evaluation(
+        &self,
+        repository_id: i64,
+        input: &NewArchitectureEvaluation,
+    ) -> Result<i64> {
+        self.connection.execute(
+            "INSERT INTO architecture_evaluations (repository_id, evaluated_at, compliance,
+                 violations, errors, warnings, infos, violations_json)
+             VALUES (?1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?2, ?3, ?4, ?5, ?6, ?7)",
+            &[
+                Value::Integer(repository_id),
+                Value::Real(input.compliance),
+                Value::Integer(i64::from(input.violations)),
+                Value::Integer(i64::from(input.errors)),
+                Value::Integer(i64::from(input.warnings)),
+                Value::Integer(i64::from(input.infos)),
+                Value::Text(input.violations_json.clone()),
+            ],
+        )?;
+        Ok(self.connection.last_insert_rowid())
+    }
+
     /// Replace stored git history for a repository.
     pub fn store_commits(&self, repository_id: i64, commits: &[IndexedCommit]) -> Result<usize> {
         let transaction = self.connection.transaction()?;
@@ -572,5 +815,19 @@ impl Database {
             &[Value::Integer(repository_id)],
         )?;
         Ok(())
+    }
+}
+
+fn nullable_text(value: &Option<String>) -> Value {
+    match value {
+        Some(text) => Value::Text(text.clone()),
+        None => Value::Null,
+    }
+}
+
+fn nullable_integer(value: Option<i64>) -> Value {
+    match value {
+        Some(number) => Value::Integer(number),
+        None => Value::Null,
     }
 }

@@ -47,6 +47,7 @@ numbers you see in the UI are the numbers the analysers computed.
 | Incident investigation | Stack-trace parsing for six dialects, frame resolution against the index, and FACT / CORRELATION / HYPOTHESIS evidence |
 | Data Flow | Static detection of Express/Fastify routes, FastAPI/Flask decorators and fetch/axios client references, with literal client-to-endpoint matching |
 | Architecture drift | Metric timeline and frame comparison over the stored time-lapse: edge deltas, new and removed cycles, new and resolved policy violations |
+| Investigation workspaces | Change Radar, Incident Mode, Data Flow, Architecture Drift, Code Archaeology and Test Intelligence screens; saved investigations with stable evidence references; AI investigations grounded in every module and citing only validated evidence |
 | Interface languages | English and Hindi resources behind one key lookup, switchable in Settings |
 | AI assistant | Answers grounded in a context bundle built from the index; uses a configured model provider or answers from the index alone and says which |
 

@@ -333,6 +333,96 @@ pub fn working_tree_changes(root: &Path, staged: bool) -> Result<Vec<GitPathChan
     Ok(parse_diff_changes(&output))
 }
 
+/// One rename git recorded while following a path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenameEvent {
+    pub commit: String,
+    pub from: String,
+    pub to: String,
+}
+
+fn safe_path_argument(command: &str, path: &str) -> Result<()> {
+    if path.trim().is_empty() || path.starts_with('-') || path.chars().any(char::is_control) {
+        return Err(GitError::Command {
+            command: command.to_string(),
+            message: format!("invalid path: {path}"),
+        });
+    }
+    Ok(())
+}
+
+/// Renames git followed for a path, newest first. The path is passed after
+/// `--`, so it can never be read as an option.
+pub fn renames(root: &Path, path: &str, limit: usize) -> Result<Vec<RenameEvent>> {
+    if !git_available() {
+        return Err(GitError::NotAvailable);
+    }
+    safe_path_argument("git log --follow", path)?;
+    let count = limit.clamp(1, 200).to_string();
+    let output = run_git(
+        root,
+        &[
+            "log",
+            "--follow",
+            "--diff-filter=R",
+            "--name-status",
+            "--format=%H",
+            "-n",
+            &count,
+            "--",
+            path,
+        ],
+    )?;
+    let mut events = Vec::new();
+    let mut current = String::new();
+    for line in output.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !line.contains('\t') && line.chars().all(|character| character.is_ascii_hexdigit()) {
+            current = line.to_string();
+            continue;
+        }
+        let mut parts = line.split('\t');
+        let status = parts.next().unwrap_or("");
+        if !status.starts_with('R') {
+            continue;
+        }
+        if let (Some(from), Some(to)) = (parts.next(), parts.next()) {
+            events.push(RenameEvent {
+                commit: current.clone(),
+                from: normalize_path(from),
+                to: normalize_path(to),
+            });
+        }
+    }
+    Ok(events)
+}
+
+/// Unified diff of one commit for one path, capped. The revision is resolved
+/// first and the path is passed after `--`.
+pub fn file_diff(root: &Path, commit: &str, path: &str, max_chars: usize) -> Result<String> {
+    if !git_available() {
+        return Err(GitError::NotAvailable);
+    }
+    safe_path_argument("git show", path)?;
+    let commit = resolve_revision(root, commit)?;
+    let output = run_git(
+        root,
+        &[
+            "show",
+            "--no-color",
+            "--format=",
+            "--patch",
+            &commit,
+            "--",
+            path,
+        ],
+    )?;
+    Ok(output.chars().take(max_chars).collect())
+}
+
 fn parse_numstat(output: &str) -> Vec<GitCommit> {
     let mut commits: Vec<GitCommit> = Vec::new();
     for line in output.lines() {

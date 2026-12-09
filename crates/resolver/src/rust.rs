@@ -44,7 +44,25 @@ pub fn resolve(index: &ModuleIndex, importer: &str, specifier: &str) -> Attempt 
             }
             resolve_module_path(index, &join_segments(&parent, &segments[cursor..]))
         }
-        other => Attempt::external(other.to_string(), format!("external crate {}", other)),
+        other => match index.workspace_crate(other) {
+            Some(root) => {
+                if segments.len() == 1 {
+                    let lib = if root.is_empty() {
+                        "lib.rs".to_string()
+                    } else {
+                        format!("{root}/lib.rs")
+                    };
+                    if index.has_file(&lib) {
+                        Attempt::resolved(lib, format!("workspace crate {}", other))
+                    } else {
+                        Attempt::unresolved(format!("workspace crate {} has no lib.rs", other))
+                    }
+                } else {
+                    resolve_module_path(index, &join_segments(root, &segments[1..]))
+                }
+            }
+            None => Attempt::external(other.to_string(), format!("external crate {}", other)),
+        },
     }
 }
 
@@ -169,6 +187,36 @@ mod tests {
         );
         assert_eq!(attempt.status, Some(ResolutionStatus::External));
         assert_eq!(attempt.package.as_deref(), Some("std"));
+    }
+
+    #[test]
+    fn resolves_workspace_crates_to_their_source() {
+        let mut crates = std::collections::BTreeMap::new();
+        crates.insert("codecursor_core".to_string(), "crates/core/src".to_string());
+        let index = ModuleIndex::build(
+            [
+                "crates/core/src/lib.rs",
+                "crates/core/src/model.rs",
+                "crates/app/src/main.rs",
+            ]
+            .iter()
+            .map(|path| path.to_string()),
+        )
+        .with_workspace_crates(crates);
+
+        let module = resolve(
+            &index,
+            "crates/app/src/main.rs",
+            "codecursor_core::model::Repository",
+        );
+        assert_eq!(module.status, Some(ResolutionStatus::Resolved));
+        assert_eq!(module.target.as_deref(), Some("crates/core/src/model.rs"));
+
+        let root = resolve(&index, "crates/app/src/main.rs", "codecursor_core");
+        assert_eq!(root.target.as_deref(), Some("crates/core/src/lib.rs"));
+
+        let external = resolve(&index, "crates/app/src/main.rs", "serde::Serialize");
+        assert_eq!(external.status, Some(ResolutionStatus::External));
     }
 
     #[test]

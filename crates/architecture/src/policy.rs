@@ -48,7 +48,7 @@ impl Default for Header {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Layer {
     pub id: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default)]
     pub patterns: Vec<String>,
@@ -112,6 +112,19 @@ pub enum RuleKind {
 }
 
 impl RuleKind {
+    /// Every supported category, in the order the editor lists them.
+    pub const ALL: [RuleKind; 9] = [
+        RuleKind::ForbiddenDependency,
+        RuleKind::AllowedDependency,
+        RuleKind::LayerDirection,
+        RuleKind::ForbidCycles,
+        RuleKind::RestrictedExternal,
+        RuleKind::MaxFanIn,
+        RuleKind::MaxFanOut,
+        RuleKind::ProtectedModule,
+        RuleKind::PathExclusion,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             RuleKind::ForbiddenDependency => "forbidden_dependency",
@@ -140,12 +153,15 @@ pub struct Rule {
     pub to: Vec<String>,
     #[serde(default)]
     pub paths: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<u32>,
     #[serde(default)]
     pub severity: Severity,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Glob patterns over evidence paths; a matching violation is removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exceptions: Vec<String>,
 }
 
 /// One validation message. `line` is present when the TOML parser knows it.
@@ -212,6 +228,15 @@ pub fn parse_policy(text: &str) -> PolicyDocument {
             }
         }
     }
+}
+
+/// Serializes a policy back to TOML.
+///
+/// This is the only writer of the canonical document: the visual editor edits
+/// the typed model and asks Rust for the text, so both modes share one
+/// representation instead of a second serializer in TypeScript.
+pub fn serialize_policy(policy: &Policy) -> Result<String, String> {
+    toml::to_string_pretty(policy).map_err(|error| error.to_string())
 }
 
 /// Semantic validation on top of the TOML shape.
@@ -386,6 +411,68 @@ severity = "error"
         assert!(diagnostics.iter().any(|entry| entry
             .message
             .contains("unsupported architecture policy version 7")));
+    }
+
+    #[test]
+    fn every_rule_type_round_trips_through_toml() {
+        let layers = ["ui", "domain", "infra"]
+            .iter()
+            .map(|id| Layer {
+                id: id.to_string(),
+                name: Some(id.to_uppercase()),
+                patterns: vec![format!("src/{id}/**")],
+            })
+            .collect();
+        let kinds = [
+            RuleKind::ForbiddenDependency,
+            RuleKind::AllowedDependency,
+            RuleKind::LayerDirection,
+            RuleKind::ForbidCycles,
+            RuleKind::RestrictedExternal,
+            RuleKind::MaxFanIn,
+            RuleKind::MaxFanOut,
+            RuleKind::ProtectedModule,
+            RuleKind::PathExclusion,
+        ];
+        let rules = kinds
+            .iter()
+            .enumerate()
+            .map(|(index, kind)| Rule {
+                id: format!("rule-{index}"),
+                name: format!("Rule {index}"),
+                kind: *kind,
+                from: if *kind == RuleKind::LayerDirection {
+                    vec!["ui".to_string(), "domain".to_string(), "infra".to_string()]
+                } else {
+                    vec!["ui".to_string()]
+                },
+                to: vec!["infra".to_string()],
+                paths: vec!["src/**".to_string()],
+                max: Some(5),
+                severity: Severity::Warning,
+                reason: None,
+                exceptions: Vec::new(),
+            })
+            .collect();
+        let policy = Policy {
+            architecture: Header {
+                version: 1,
+                enforce_layers: true,
+                forbid_cycles: false,
+            },
+            layers,
+            rules,
+        };
+
+        let text = serialize_policy(&policy).expect("serialized");
+        assert!(!text.contains("reason"), "absent options are omitted");
+        let document = parse_policy(&text);
+        assert!(document.valid(), "{:?}", document.diagnostics);
+        assert_eq!(
+            document.policy.expect("parsed"),
+            policy,
+            "visual -> TOML -> visual is lossless for every rule type"
+        );
     }
 
     #[test]

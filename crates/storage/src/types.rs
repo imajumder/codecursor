@@ -42,6 +42,9 @@ pub struct IndexedImport {
     pub package: Option<String>,
     pub target: Option<String>,
     pub detail: String,
+    /// Names the import binds, as the resolver read them.
+    #[serde(default)]
+    pub names: Vec<String>,
 }
 
 /// One resolved dependency edge.
@@ -196,6 +199,8 @@ pub struct ImportRecord {
     pub package: Option<String>,
     pub target: Option<String>,
     pub detail: String,
+    /// Names the import binds, when the resolver identified them.
+    pub imported_names: Vec<String>,
 }
 
 /// A stored dependency edge row with file paths.
@@ -421,4 +426,194 @@ pub struct SqlRows {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<serde_json::Value>>,
     pub truncated: bool,
+}
+
+/// A stored assistant conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationRecord {
+    pub id: i64,
+    pub repository_id: i64,
+    pub title: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub messages: u32,
+}
+
+/// One stored assistant message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageRecord {
+    pub id: i64,
+    pub conversation_id: i64,
+    pub role: String,
+    pub content: String,
+    pub context_json: String,
+    pub created_at: String,
+}
+
+/// A message to persist with a conversation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewMessage {
+    pub role: String,
+    pub content: String,
+    pub context_json: String,
+}
+
+/// One persisted coverage report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoverageImport {
+    pub id: i64,
+    pub repository_id: i64,
+    pub format: String,
+    pub fingerprint: String,
+    pub revision: Option<String>,
+    pub imported_at: String,
+    pub source_path: String,
+    pub file_count: u32,
+    pub lines_total: u32,
+    pub lines_hit: u32,
+    pub diagnostics_json: String,
+}
+
+/// File-level record of a coverage import. `path` is the indexed identity,
+/// `report_path` what the report wrote, `remap_status` is
+/// `mapped`, `unmatched` or `ambiguous`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoverageFileRecord {
+    pub id: i64,
+    pub import_id: i64,
+    pub path: String,
+    pub report_path: String,
+    pub remap_status: String,
+    pub lines_total: u32,
+    pub lines_hit: u32,
+}
+
+/// Line-level record of a coverage import.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoverageLineRecord {
+    pub id: i64,
+    pub import_id: i64,
+    pub file_path: String,
+    pub line: u32,
+    pub hits: u32,
+}
+
+/// A file to persist with a coverage import.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewCoverageFile {
+    pub path: String,
+    pub report_path: String,
+    pub remap_status: String,
+    pub lines_total: u32,
+    pub lines_hit: u32,
+    pub lines: Vec<(u32, u64)>,
+}
+
+/// A coverage import to persist.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewCoverageImport {
+    pub format: String,
+    pub fingerprint: String,
+    pub revision: Option<String>,
+    pub source_path: String,
+    pub file_count: u32,
+    pub lines_total: u32,
+    pub lines_hit: u32,
+    pub diagnostics_json: String,
+    pub files: Vec<NewCoverageFile>,
+}
+
+/// One stored architecture evaluation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArchitectureEvaluation {
+    pub id: i64,
+    pub repository_id: i64,
+    pub evaluated_at: String,
+    pub compliance: f64,
+    pub violations: u32,
+    pub errors: u32,
+    pub warnings: u32,
+    pub infos: u32,
+    pub violations_json: String,
+}
+
+/// An evaluation to store.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NewArchitectureEvaluation {
+    pub compliance: f64,
+    pub violations: u32,
+    pub errors: u32,
+    pub warnings: u32,
+    pub infos: u32,
+    pub violations_json: String,
+}
+
+/// Churn of one path over the stored commit history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathCommitStats {
+    pub path: String,
+    pub commits: u32,
+    pub insertions: u32,
+    pub deletions: u32,
+    pub last_committed_at: Option<String>,
+}
+
+/// A saved investigation: a result snapshot for one repository revision plus
+/// the evidence it references. The repository graph itself is not copied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedInvestigation {
+    pub id: i64,
+    pub repository_id: i64,
+    pub kind: String,
+    pub title: String,
+    pub description: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub revision: Option<String>,
+    pub run_id: Option<i64>,
+    pub payload_version: i64,
+    pub payload_json: String,
+}
+
+/// One stable pointer to the repository evidence an investigation used.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InvestigationEvidence {
+    pub id: i64,
+    pub investigation_id: i64,
+    pub evidence_type: String,
+    pub path: Option<String>,
+    pub start_line: Option<u32>,
+    pub end_line: Option<u32>,
+    pub symbol: Option<String>,
+    pub commit_sha: Option<String>,
+    pub relationship: Option<String>,
+    pub classification: String,
+    pub label: String,
+}
+
+/// Evidence to attach to a new investigation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewEvidence {
+    pub evidence_type: String,
+    pub path: Option<String>,
+    pub start_line: Option<u32>,
+    pub end_line: Option<u32>,
+    pub symbol: Option<String>,
+    pub commit_sha: Option<String>,
+    pub relationship: Option<String>,
+    pub classification: String,
+    pub label: String,
+}
+
+/// A new investigation to persist.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewInvestigation {
+    pub kind: String,
+    pub title: String,
+    pub description: String,
+    pub revision: Option<String>,
+    pub run_id: Option<i64>,
+    pub payload_version: i64,
+    pub payload_json: String,
+    pub evidence: Vec<NewEvidence>,
 }

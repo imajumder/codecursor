@@ -16,7 +16,7 @@ use codecursor_gitintel::{GitError, GitIntelligence};
 use codecursor_graph::{DependencyGraph, GraphStats};
 use codecursor_language::ParsedFile;
 use codecursor_quality::{analyze, FileFact, QualityInput, QualityReport, QualitySettings};
-use codecursor_resolver::{resolve_repository, ResolutionStats, SourceModule};
+use codecursor_resolver::{resolve_repository_with_crates, ResolutionStats, SourceModule};
 use codecursor_scanner::{scan_repository, CancellationToken, ScanStats, ScanWarning};
 use codecursor_storage::types::{
     IndexPayload, IndexRunCounters, IndexedCommit, IndexedCommitFile, IndexedEdge, IndexedFile,
@@ -218,6 +218,54 @@ pub struct IndexSnapshot {
 }
 
 /// Run the full pipeline for one repository root.
+/// Workspace crate identifiers and their source roots, read from the
+/// Cargo.toml files of the scanned tree. Only crates whose lib.rs is indexed are
+/// registered, and a manifest that cannot be read is skipped instead of guessed.
+fn workspace_crates(root: &Path, paths: &[String]) -> BTreeMap<String, String> {
+    let mut crates = BTreeMap::new();
+    for path in paths.iter().filter(|path| path.ends_with("Cargo.toml")) {
+        let Ok(text) = std::fs::read_to_string(root.join(path)) else {
+            continue;
+        };
+        let Ok(manifest) = toml::from_str::<toml::Value>(&text) else {
+            continue;
+        };
+        let Some(package) = manifest
+            .get("package")
+            .and_then(|package| package.get("name"))
+            .and_then(|name| name.as_str())
+        else {
+            continue;
+        };
+        let directory = path.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
+        let lib = manifest
+            .get("lib")
+            .and_then(|lib| lib.get("path"))
+            .and_then(|path| path.as_str())
+            .unwrap_or("src/lib.rs")
+            .replace('\\', "/");
+        let lib_path = if directory.is_empty() {
+            lib
+        } else {
+            format!("{directory}/{lib}")
+        };
+        if !paths.iter().any(|entry| entry == &lib_path) {
+            continue;
+        }
+        let source_root = lib_path
+            .rsplit_once('/')
+            .map(|(dir, _)| dir.to_string())
+            .unwrap_or_default();
+        let crate_name = manifest
+            .get("lib")
+            .and_then(|lib| lib.get("name"))
+            .and_then(|name| name.as_str())
+            .unwrap_or(package);
+        crates.insert(crate_name.replace('-', "_"), source_root);
+    }
+    crates
+}
+
 pub fn index_repository(
     root: &Path,
     database: &Database,
@@ -561,7 +609,8 @@ pub fn build_snapshot_cached(
         modules.len(),
         "resolving imports",
     ));
-    let resolution = resolve_repository(&paths, &modules);
+    let workspace = workspace_crates(root, &paths);
+    let resolution = resolve_repository_with_crates(&paths, &modules, &workspace);
 
     progress(IndexProgress::new(
         Stage::Graphing,
@@ -752,6 +801,11 @@ pub fn build_snapshot_cached(
             package: import.package.clone(),
             target: import.target.clone(),
             detail: import.detail.clone(),
+            names: import
+                .names
+                .iter()
+                .map(|name| name.imported.clone())
+                .collect(),
         });
     }
 

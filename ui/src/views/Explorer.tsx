@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Copy, FileCode } from "lucide-react";
 import { MonacoEditor } from "../MonacoEditor";
@@ -36,6 +36,14 @@ const SORTS = [
 
 type InspectorTab = "symbols" | "imports" | "dependents" | "dependencies";
 
+/// The slice of the Monaco editor this screen drives, kept structural so the
+/// heavy Monaco types stay behind the lazy loader.
+interface SourceEditor {
+  revealLineInCenter: (line: number) => void;
+  setPosition: (position: { lineNumber: number; column: number }) => void;
+  focus: () => void;
+}
+
 /** The parser reports ok, syntax errors, or why a file was not analysed. */
 function parseTone(status: string): string {
   if (status === "ok") return "bg-success";
@@ -46,6 +54,7 @@ function parseTone(status: string): string {
 export default function Explorer({ repositoryId }: { repositoryId: number }) {
   const {
     selectedFile,
+    selectedLine,
     selectFile,
     theme,
     explorerLanguage: language,
@@ -58,6 +67,7 @@ export default function Explorer({ repositoryId }: { repositoryId: number }) {
   const [needle, setNeedle] = useState("");
   const [inspector, setInspector] = useState<InspectorTab>("symbols");
   const [copied, setCopied] = useState(false);
+  const editorRef = useRef<SourceEditor | null>(null);
 
   const files = useQuery({
     queryKey: ["files", repositoryId, language, sort],
@@ -75,6 +85,15 @@ export default function Explorer({ repositoryId }: { repositoryId: number }) {
     queryFn: () => api.fileSource(repositoryId, selectedFile!),
     enabled: selectedFile !== null,
   });
+
+  // A citation or finding may name a line; reveal it when the source arrives.
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor || selectedLine === null) return;
+    editor.revealLineInCenter(selectedLine);
+    editor.setPosition({ lineNumber: selectedLine, column: 1 });
+    editor.focus();
+  }, [selectedLine, source.data]);
 
   const filtered = useMemo<FileRecord[]>(() => {
     let rows = files.data ?? [];
@@ -367,6 +386,9 @@ export default function Explorer({ repositoryId }: { repositoryId: number }) {
                     theme={theme === "dark" ? "vs-dark" : "vs"}
                     language={MONACO_LANGUAGE[source.data.language] ?? "plaintext"}
                     value={source.data.lines.join("\n")}
+                    onMount={(editor) => {
+                      editorRef.current = editor;
+                    }}
                     options={{
                       readOnly: true,
                       minimap: { enabled: false },
@@ -375,7 +397,7 @@ export default function Explorer({ repositoryId }: { repositoryId: number }) {
                       fontFamily:
                         "Geist Mono, JetBrains Mono, Cascadia Mono, Consolas, monospace",
                       scrollBeyondLastLine: false,
-                      renderLineHighlight: "none",
+                      renderLineHighlight: "line",
                       automaticLayout: true,
                       padding: { top: 8 },
                     }}

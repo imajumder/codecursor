@@ -1,6 +1,6 @@
 [package]
 name = "codecursor-desktop"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 description = "CodeCursor desktop application shell"
 license = "MIT OR Apache-2.0"
@@ -15,6 +15,7 @@ license = "MIT OR Apache-2.0"
 custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Controls", "Win32_UI_Controls_Dialogs"] }
 codecursor-app = { path = "../crates/app" }
 codecursor-core = { path = "../crates/core" }
 codecursor-indexer = { path = "../crates/indexer" }

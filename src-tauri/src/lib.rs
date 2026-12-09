@@ -13,7 +13,25 @@ use codecursor_app::{
     RepositorySummary, SearchOutcome, SqlQueryResult,
 };
 use codecursor_app::alerts::{AlertView, WatchlistInput};
-use codecursor_app::architecture::{ArchitectureCheckView, ArchitecturePolicyView};
+use codecursor_app::architecture::{
+    ArchitectureCheckView, ArchitectureEvaluationView, ArchitecturePolicyView, Policy, PolicyText,
+    RulesetSummary,
+};
+use codecursor_app::change::{ChangeHistoryView, ChangeRadarView};
+use codecursor_app::conversations::ConversationView;
+use codecursor_app::coverage::{CoverageComparison, CoverageImportView};
+use codecursor_app::{ConversationRecord, NewMessage};
+use codecursor_app::test_intelligence::TestImpactView;
+use codecursor_app::CoverageImport;
+use codecursor_app::coverage::CoverageReport;
+use codecursor_app::archaeology::{ArchaeologyDiffView, ArchaeologyView};
+use codecursor_app::drift::DriftView;
+use codecursor_app::flow::FlowView;
+use codecursor_app::incident::IncidentView;
+use codecursor_app::intelligence::IntelligenceOverview;
+use codecursor_app::test_intelligence::TestIntelligenceView;
+use codecursor_app::investigations::{InvestigationDetail, InvestigationSummary};
+use codecursor_app::NewInvestigation;
 use codecursor_app::export::{ExportFormat, ExportKind};
 use codecursor_app::settings::RepositorySettings;
 use codecursor_indexer::{IndexOptions, IndexReport};
@@ -21,6 +39,11 @@ use codecursor_scanner::CancellationToken;
 use codecursor_storage::types::{FileFilter, FileSort, WorkspaceRecord};
 use serde::Deserialize;
 use tauri::{Manager, State};
+
+mod dialog;
+mod process;
+
+use process::TestRunView;
 
 struct AppState {
     /// `None` when no writable location was found; `startup_error` explains why.
@@ -424,9 +447,117 @@ fn save_watchlist(
         .map_err(|error| error.to_string())
 }
 
+// The window is undecorated, so the interface draws its own controls. The
+// frontend has no @tauri-apps/api package (offline), so these go through the
+// same invoke bridge as every other command.
+
+#[tauri::command]
+fn window_minimize(window: tauri::WebviewWindow) -> CommandResult<()> {
+    window.minimize().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn window_toggle_maximize(window: tauri::WebviewWindow) -> CommandResult<bool> {
+    if window.is_maximized().map_err(|error| error.to_string())? {
+        window
+            .unmaximize()
+            .map_err(|error| error.to_string())?;
+    } else {
+        window.maximize().map_err(|error| error.to_string())?;
+    }
+    window.is_maximized().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn window_is_maximized(window: tauri::WebviewWindow) -> CommandResult<bool> {
+    window.is_maximized().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn window_close(window: tauri::WebviewWindow) -> CommandResult<()> {
+    window.close().map_err(|error| error.to_string())
+}
+
+/// Explicit, bounded test run in the repository root. Arguments are passed as
+/// a list, never through a shell.
+#[tauri::command(rename_all = "camelCase")]
+fn run_tests(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    executable: String,
+    arguments: Vec<String>,
+) -> CommandResult<TestRunView> {
+    let repository = service(&state)?
+        .database()
+        .repository(repository_id)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("repository not found: {repository_id}"))?;
+    process::run(
+        std::path::Path::new(&repository.root),
+        &executable,
+        &arguments,
+        std::time::Duration::from_secs(120),
+        256 * 1024,
+    )
+}
+
+/// Native save dialog: writes `contents` to the path the user chooses.
+#[tauri::command(rename_all = "camelCase")]
+fn save_text_file(suggested_name: String, contents: String) -> CommandResult<Option<String>> {
+    let Some(path) = dialog::choose_save_path(&suggested_name)? else {
+        return Ok(None);
+    };
+    std::fs::write(&path, contents).map_err(|error| error.to_string())?;
+    Ok(Some(path))
+}
+
 #[tauri::command(rename_all = "camelCase")]
 fn repository_quality(state: State<'_, AppState>, repository_id: i64) -> CommandResult<QualityView> {
     service(&state)?.quality(repository_id).map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn architecture_rulesets(
+    state: State<'_, AppState>,
+    repository_id: i64,
+) -> CommandResult<Vec<RulesetSummary>> {
+    service(&state)?
+        .architecture_rulesets(repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn save_architecture_ruleset(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    name: String,
+    text: String,
+) -> CommandResult<RulesetSummary> {
+    service(&state)?
+        .save_architecture_ruleset(repository_id, &name, &text)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn activate_architecture_ruleset(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    name: String,
+) -> CommandResult<ArchitecturePolicyView> {
+    service(&state)?
+        .activate_architecture_ruleset(repository_id, &name)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn delete_architecture_ruleset(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    name: String,
+) -> CommandResult<bool> {
+    service(&state)?
+        .delete_architecture_ruleset(repository_id, &name)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -461,6 +592,310 @@ fn architecture_check(
 }
 
 #[tauri::command(rename_all = "camelCase")]
+fn architecture_evaluate(
+    state: State<'_, AppState>,
+    repository_id: i64,
+) -> CommandResult<ArchitectureEvaluationView> {
+    service(&state)?
+        .architecture_evaluate(repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn serialize_architecture_policy(policy: Policy) -> CommandResult<PolicyText> {
+    Ok(codecursor_app::architecture::policy_text(&policy))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn change_radar(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    base: Option<String>,
+    target: Option<String>,
+    staged: bool,
+    depth: usize,
+    coverage_path: Option<String>,
+) -> CommandResult<ChangeRadarView> {
+    let service = service(&state)?;
+    let coverage = match coverage_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+    {
+        Some(path) => Some(
+            service
+                .import_coverage(repository_id, std::path::Path::new(path))
+                .map_err(|error| error.to_string())?,
+        ),
+        None => None,
+    };
+    service
+        .change_radar(
+            repository_id,
+            base.as_deref(),
+            target.as_deref(),
+            staged,
+            depth,
+            coverage.as_ref(),
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn investigate(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    text: String,
+) -> CommandResult<IncidentView> {
+    service(&state)?
+        .investigate(repository_id, &text)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn store_coverage(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    path: String,
+) -> CommandResult<CoverageImportView> {
+    service(&state)?
+        .store_coverage(repository_id, std::path::Path::new(&path))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn coverage_imports(
+    state: State<'_, AppState>,
+    repository_id: i64,
+) -> CommandResult<Vec<CoverageImport>> {
+    service(&state)?
+        .coverage_imports(repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn compare_coverage(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    base_id: i64,
+    head_id: i64,
+) -> CommandResult<CoverageComparison> {
+    service(&state)?
+        .compare_coverage(repository_id, base_id, head_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn test_impact(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    paths: Vec<String>,
+) -> CommandResult<TestImpactView> {
+    service(&state)?
+        .test_impact(repository_id, &paths)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn intelligence_overview(
+    state: State<'_, AppState>,
+    repository_id: i64,
+) -> CommandResult<IntelligenceOverview> {
+    service(&state)?
+        .intelligence_overview(repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn test_intelligence(
+    state: State<'_, AppState>,
+    repository_id: i64,
+) -> CommandResult<TestIntelligenceView> {
+    service(&state)?
+        .test_intelligence(repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn archaeology(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    path: String,
+) -> CommandResult<ArchaeologyView> {
+    service(&state)?
+        .archaeology(repository_id, &path)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn archaeology_diff(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    path: String,
+    commit: String,
+) -> CommandResult<ArchaeologyDiffView> {
+    service(&state)?
+        .archaeology_diff(repository_id, &path, &commit)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn drift(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    from: Option<u32>,
+    to: Option<u32>,
+) -> CommandResult<DriftView> {
+    service(&state)?
+        .drift(repository_id, from, to)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn flow(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    scope: Option<String>,
+) -> CommandResult<FlowView> {
+    service(&state)?
+        .flow(repository_id, scope.as_deref())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn update_investigation(
+    state: State<'_, AppState>,
+    id: i64,
+    title: Option<String>,
+    description: Option<String>,
+) -> CommandResult<bool> {
+    service(&state)?
+        .update_investigation(id, title.as_deref(), description.as_deref())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn delete_investigation(state: State<'_, AppState>, id: i64) -> CommandResult<bool> {
+    service(&state)?
+        .delete_investigation(id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn save_conversation(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    title: String,
+    messages: Vec<NewMessage>,
+) -> CommandResult<ConversationView> {
+    service(&state)?
+        .save_conversation(repository_id, &title, &messages)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn conversations(
+    state: State<'_, AppState>,
+    repository_id: i64,
+) -> CommandResult<Vec<ConversationRecord>> {
+    service(&state)?
+        .conversations(repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn conversation(state: State<'_, AppState>, id: i64) -> CommandResult<Option<ConversationView>> {
+    service(&state)?
+        .conversation(id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn delete_conversation(state: State<'_, AppState>, id: i64) -> CommandResult<bool> {
+    service(&state)?
+        .delete_conversation(id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn context_preview(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    question: String,
+    context_kind: Option<String>,
+    context_subject: Option<String>,
+) -> CommandResult<String> {
+    service(&state)?
+        .context_preview(
+            repository_id,
+            &question,
+            context_kind.as_deref(),
+            context_subject.as_deref(),
+        )
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn investigations(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    kind: Option<String>,
+) -> CommandResult<Vec<InvestigationSummary>> {
+    service(&state)?
+        .investigations(repository_id, kind.as_deref())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn investigation(
+    state: State<'_, AppState>,
+    id: i64,
+) -> CommandResult<Option<InvestigationDetail>> {
+    service(&state)?
+        .investigation(id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn save_investigation(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    input: NewInvestigation,
+) -> CommandResult<InvestigationDetail> {
+    service(&state)?
+        .save_investigation(repository_id, &input)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn render_change_report(view: ChangeRadarView) -> CommandResult<String> {
+    Ok(codecursor_app::change::change_report_markdown(&view))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn change_history(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    paths: Vec<String>,
+    limit: usize,
+) -> CommandResult<ChangeHistoryView> {
+    service(&state)?
+        .change_history(repository_id, &paths, limit)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn import_coverage(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    path: String,
+) -> CommandResult<CoverageReport> {
+    service(&state)?
+        .import_coverage(repository_id, std::path::Path::new(&path))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
 fn repository_git(
     state: State<'_, AppState>,
     repository_id: i64,
@@ -476,9 +911,18 @@ fn ask_repository(
     state: State<'_, AppState>,
     repository_id: i64,
     question: String,
+    context_kind: Option<String>,
+    context_subject: Option<String>,
 ) -> CommandResult<AssistantAnswer> {
-    service(&state)?
-        .ask(repository_id, &question, 20)
+    let service = service(&state)?;
+    let investigation = match context_kind.as_deref() {
+        Some(kind) => service
+            .investigation_context(repository_id, kind, context_subject.as_deref())
+            .map_err(|error| error.to_string())?,
+        None => None,
+    };
+    service
+        .ask_with_context(repository_id, &question, 20, investigation)
         .map_err(|error| error.to_string())
 }
 
@@ -852,13 +1296,50 @@ pub fn run() {
             repository_alerts,
             save_watchlist,
             repository_quality,
+            window_minimize,
+            window_toggle_maximize,
+            window_is_maximized,
+            window_close,
             architecture_policy,
             save_architecture_policy,
+            architecture_rulesets,
+            save_architecture_ruleset,
+            activate_architecture_ruleset,
+            delete_architecture_ruleset,
             architecture_check,
+            architecture_evaluate,
+            serialize_architecture_policy,
+            change_radar,
+            change_history,
+            render_change_report,
+            investigate,
+            flow,
+            drift,
+            archaeology,
+            archaeology_diff,
+            test_intelligence,
+            test_impact,
+            store_coverage,
+            coverage_imports,
+            compare_coverage,
+            intelligence_overview,
+            investigations,
+            investigation,
+            save_investigation,
+            save_conversation,
+            conversations,
+            conversation,
+            delete_conversation,
+            context_preview,
+            update_investigation,
+            delete_investigation,
+            import_coverage,
             repository_git,
             ask_repository,
             ai_config,
             save_ai_config,
+            save_text_file,
+            run_tests,
             choose_directory
         ])
         .run(tauri::generate_context!());

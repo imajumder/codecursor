@@ -160,8 +160,8 @@ export default function Quality({ repositoryId }: { repositoryId: number }) {
     rules: data.rules.filter((definition) => (RULE_GROUP[definition.id] ?? "hygiene") === group.id),
   }));
 
-  function openFinding(path: string) {
-    selectFile(path);
+  function openFinding(path: string, line?: number) {
+    selectFile(path, line ?? null);
     setView("explorer");
   }
 
@@ -357,11 +357,11 @@ export default function Quality({ repositoryId }: { repositoryId: number }) {
                           key={finding.rule_id + finding.path + finding.line + index}
                           tabIndex={0}
                           className="table-row group cursor-pointer"
-                          onClick={() => openFinding(finding.path)}
+                          onClick={() => openFinding(finding.path, finding.line)}
                           onKeyDown={(event) => {
                             if (event.key === "Enter" || event.key === " ") {
                               event.preventDefault();
-                              openFinding(finding.path);
+                              openFinding(finding.path, finding.line);
                             }
                           }}
                           title={t("quality.openInExplorer")}

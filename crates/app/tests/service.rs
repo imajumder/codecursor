@@ -767,6 +767,297 @@ fn incident_mode_resolves_frames_and_classifies_evidence() {
 }
 
 #[test]
+fn investigations_are_saved_listed_reopened_and_deleted() {
+    use codecursor_app::{NewEvidence, NewInvestigation};
+
+    let (_temp, service, repository_id) = indexed();
+    let run_id = service
+        .database()
+        .latest_run(repository_id)
+        .expect("run")
+        .map(|run| run.id);
+    let input = NewInvestigation {
+        kind: "incident".to_string(),
+        title: "Crash in a()".to_string(),
+        description: "first notes".to_string(),
+        revision: Some("abc123".to_string()),
+        run_id,
+        payload_version: 1,
+        payload_json: "{\"error\":\"boom\"}".to_string(),
+        evidence: vec![NewEvidence {
+            evidence_type: "file".to_string(),
+            path: Some("src/a.ts".to_string()),
+            start_line: Some(2),
+            end_line: Some(4),
+            classification: "FACT".to_string(),
+            label: "frame".to_string(),
+            ..Default::default()
+        }],
+    };
+    let saved = service
+        .save_investigation(repository_id, &input)
+        .expect("saved");
+    assert_eq!(saved.evidence.len(), 1);
+    assert!(!saved.stale, "saved against the latest run");
+    assert_eq!(saved.evidence[0].path.as_deref(), Some("src/a.ts"));
+    assert_eq!(saved.evidence[0].start_line, Some(2));
+
+    let listed = service.investigations(repository_id, None).expect("listed");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].evidence, 1);
+    assert!(!listed[0].stale);
+
+    assert!(service
+        .update_investigation(saved.investigation.id, Some("Renamed"), Some("new notes"))
+        .expect("updated"));
+    let reopened = service
+        .investigation(saved.investigation.id)
+        .expect("reopen")
+        .expect("present");
+    assert_eq!(reopened.investigation.title, "Renamed");
+    assert_eq!(reopened.investigation.description, "new notes");
+
+    assert!(service
+        .delete_investigation(saved.investigation.id)
+        .expect("deleted"));
+    assert!(service
+        .investigation(saved.investigation.id)
+        .expect("gone")
+        .is_none());
+    assert!(
+        service
+            .database()
+            .investigation_evidence(saved.investigation.id)
+            .expect("evidence")
+            .is_empty(),
+        "evidence cascades with its investigation"
+    );
+
+    let rejected = service.save_investigation(repository_id, &NewInvestigation::default());
+    assert!(rejected.is_err(), "an empty investigation is rejected");
+}
+
+#[test]
+fn architecture_evaluations_track_new_and_resolved_violations() {
+    let (_temp, service, repository_id) = indexed();
+    let text = r#"
+[architecture]
+version = 1
+enforce_layers = true
+forbid_cycles = false
+
+[[layers]]
+id = "src"
+patterns = ["src/**"]
+
+[[rules]]
+id = "no-cycles"
+name = "No cycles"
+type = "forbid_cycles"
+severity = "error"
+"#;
+    service
+        .save_architecture_policy(repository_id, text)
+        .expect("saved");
+    let first = service.architecture_evaluate(repository_id).expect("first");
+    assert!(first.previous.is_none());
+    assert_eq!(
+        first.new_violations.len(),
+        first.check.report.violations.len()
+    );
+    assert!(first.resolved_violations.is_empty());
+
+    let second = service
+        .architecture_evaluate(repository_id)
+        .expect("second");
+    assert!(second.previous.is_some());
+    assert!(second.new_violations.is_empty());
+    assert!(second.resolved_violations.is_empty());
+
+    // Removing the cycle rule resolves the stored violations.
+    let relaxed = text.replace(
+        "type = \"forbid_cycles\"",
+        "type = \"path_exclusion\"\npaths = [\"none/**\"]",
+    );
+    service
+        .save_architecture_policy(repository_id, &relaxed)
+        .expect("saved");
+    let third = service.architecture_evaluate(repository_id).expect("third");
+    assert!(third.new_violations.is_empty());
+    assert!(!third.resolved_violations.is_empty());
+}
+
+#[test]
+fn change_history_reads_real_git_evidence() {
+    let (_temp, service, repository_id) = indexed();
+    let view = service
+        .change_history(repository_id, &["src/a.ts".to_string()], 10)
+        .expect("history");
+    assert_eq!(view.paths.len(), 1);
+    assert_eq!(view.paths[0].path, "src/a.ts");
+    assert_eq!(view.paths[0].commits, 1);
+    assert!(view.paths[0]
+        .contributors
+        .iter()
+        .any(|share| share.author == "Ada Lovelace"));
+    assert_eq!(view.commits.len(), 1);
+    assert_eq!(view.commits[0].author, "Ada Lovelace");
+    // The fixture has one commit, and co-change pairs need more than one, so
+    // the list is empty - but nothing unrelated may ever appear in it.
+    assert!(view
+        .co_changes
+        .iter()
+        .all(|pair| pair.left == "src/a.ts" || pair.right == "src/a.ts"));
+    assert!(view
+        .limitations
+        .iter()
+        .any(|line| line.contains("correlation")));
+}
+
+#[test]
+fn archaeology_reads_file_history() {
+    let (_temp, service, repository_id) = indexed();
+    let view = service
+        .archaeology(repository_id, "src/a.ts")
+        .expect("archaeology");
+    assert!(view.indexed);
+    assert_eq!(view.commits, 1);
+    assert_eq!(view.history.len(), 1);
+    assert_eq!(view.history[0].author, "Ada Lovelace");
+    assert!(view.introduction.is_some());
+    assert!(view
+        .contributors
+        .iter()
+        .any(|entry| entry.author == "Ada Lovelace"));
+    assert!(view.dependents.contains(&"src/b.ts".to_string()));
+    assert!(view.renames.is_empty(), "the fixture never renamed a file");
+
+    let sha = view.history[0].sha.clone();
+    let diff = service
+        .archaeology_diff(repository_id, "src/a.ts", &sha)
+        .expect("diff");
+    assert!(diff.diff.contains("src/a.ts"));
+    assert!(!diff.truncated);
+}
+
+#[test]
+fn conversations_are_saved_reopened_and_deleted() {
+    use codecursor_app::NewMessage;
+
+    let (_temp, service, repository_id) = indexed();
+    let messages = vec![
+        NewMessage {
+            role: "user".to_string(),
+            content: "What forms cycles?".to_string(),
+            context_json: "{}".to_string(),
+        },
+        NewMessage {
+            role: "assistant".to_string(),
+            content: "src/a.ts and src/b.ts.".to_string(),
+            context_json: "{}".to_string(),
+        },
+    ];
+    let view = service
+        .save_conversation(repository_id, "Cycle question", &messages)
+        .expect("saved");
+    assert_eq!(view.messages.len(), 2);
+    let listed = service.conversations(repository_id).expect("listed");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].messages, 2);
+    let reopened = service
+        .conversation(view.conversation.id)
+        .expect("reopen")
+        .expect("present");
+    assert_eq!(reopened.messages[1].role, "assistant");
+    assert!(service
+        .delete_conversation(view.conversation.id)
+        .expect("deleted"));
+    assert!(service
+        .conversation(view.conversation.id)
+        .expect("gone")
+        .is_none());
+    assert!(service
+        .save_conversation(repository_id, "", &messages)
+        .is_err());
+}
+
+#[test]
+fn api_keys_are_protected_at_rest_and_readable_in_memory() {
+    use codecursor_ai::AiConfig;
+
+    let (_temp, service, _repository_id) = indexed();
+    let config = AiConfig {
+        api_key: Some("sk-test-value".to_string()),
+        ..AiConfig::default()
+    };
+    service.save_ai_config(&config).expect("saved");
+
+    let stored = service
+        .database()
+        .setting("ai.config")
+        .expect("read")
+        .expect("present");
+    #[cfg(windows)]
+    {
+        assert!(
+            !stored.contains("sk-test-value"),
+            "the key is not stored in plaintext"
+        );
+        assert!(stored.contains("dpapi:"));
+    }
+    let loaded = service.ai_config().expect("loaded");
+    assert_eq!(loaded.api_key.as_deref(), Some("sk-test-value"));
+}
+
+#[test]
+fn architecture_rulesets_can_be_saved_activated_and_deleted() {
+    let (_temp, service, repository_id) = indexed();
+    let text = r#"
+[architecture]
+version = 1
+enforce_layers = true
+forbid_cycles = false
+
+[[layers]]
+id = "src"
+patterns = ["src/**"]
+
+[[rules]]
+id = "no-cycles"
+name = "No cycles"
+type = "forbid_cycles"
+severity = "error"
+"#;
+    service
+        .save_architecture_policy(repository_id, text)
+        .expect("active saved");
+    let saved = service
+        .save_architecture_ruleset(repository_id, "strict", text)
+        .expect("ruleset saved");
+    assert_eq!(saved.name, "strict");
+    assert!(saved.valid);
+    let list = service.architecture_rulesets(repository_id).expect("list");
+    assert_eq!(list.len(), 1);
+    assert!(list[0].active, "identical to the active policy");
+    assert!(
+        service
+            .save_architecture_ruleset(repository_id, "../escape", text)
+            .is_err(),
+        "unsafe names are rejected"
+    );
+    service
+        .activate_architecture_ruleset(repository_id, "strict")
+        .expect("activated");
+    assert!(service
+        .delete_architecture_ruleset(repository_id, "strict")
+        .expect("deleted"));
+    assert!(service
+        .architecture_rulesets(repository_id)
+        .expect("list")
+        .is_empty());
+}
+
+#[test]
 fn drift_compares_stored_frames() {
     use codecursor_app::HistoryFrame;
 

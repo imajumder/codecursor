@@ -6,10 +6,14 @@
 //! Version 3 adds workspaces, per repository settings, the incremental parse
 //! cache, check baselines, the watchlist and the health score of each run.
 //! Version 4 adds the typed semantic relationship layer with evidence and
-//! provenance on top of the existing import graph.
+//! provenance on top of the existing import graph. Version 5 adds saved
+//! investigations and their evidence references. Version 6 adds persisted
+//! coverage imports with their file and line records. Version 7 adds stored
+//! architecture evaluations for new/resolved violation reporting. Version 8
+//! records the names each import binds, for symbol-level test mapping.
 
 /// Current schema version written to PRAGMA user_version.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 8;
 
 /// Ordered migrations. Each entry is applied once and recorded in user_version.
 pub const MIGRATIONS: &[(i64, &str)] = &[
@@ -17,6 +21,10 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (2, MIGRATION_2),
     (3, MIGRATION_3),
     (4, MIGRATION_4),
+    (5, MIGRATION_5),
+    (6, MIGRATION_6),
+    (7, MIGRATION_7),
+    (8, MIGRATION_8),
 ];
 
 const MIGRATION_1: &str = r#"
@@ -304,4 +312,114 @@ CREATE INDEX semantic_relationships_target
     ON semantic_relationships(repository_id, target_kind, target_ref);
 CREATE INDEX semantic_relationships_relation
     ON semantic_relationships(repository_id, relation);
+"#;
+
+// A saved investigation is a result snapshot plus stable pointers to the
+// repository evidence it came from. The graph itself is never copied here.
+const MIGRATION_5: &str = r#"
+CREATE TABLE saved_investigations (
+    id INTEGER PRIMARY KEY,
+    repository_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    revision TEXT,
+    run_id INTEGER,
+    payload_version INTEGER NOT NULL,
+    payload_json TEXT NOT NULL
+);
+
+CREATE INDEX saved_investigations_repository
+    ON saved_investigations(repository_id, updated_at);
+
+CREATE TABLE investigation_evidence (
+    id INTEGER PRIMARY KEY,
+    investigation_id INTEGER NOT NULL REFERENCES saved_investigations(id) ON DELETE CASCADE,
+    evidence_type TEXT NOT NULL,
+    path TEXT,
+    start_line INTEGER,
+    end_line INTEGER,
+    symbol TEXT,
+    commit_sha TEXT,
+    relationship TEXT,
+    classification TEXT NOT NULL,
+    label TEXT NOT NULL
+);
+
+CREATE INDEX investigation_evidence_investigation
+    ON investigation_evidence(investigation_id);
+"#;
+
+// Imported coverage reports are kept per repository and revision. A path is
+// the stable file identity (file rows are replaced by every index snapshot);
+// the report's own path is kept next to it so remapping stays explainable.
+const MIGRATION_6: &str = r#"
+CREATE TABLE coverage_imports (
+    id INTEGER PRIMARY KEY,
+    repository_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+    format TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    revision TEXT,
+    imported_at TEXT NOT NULL,
+    source_path TEXT NOT NULL,
+    file_count INTEGER NOT NULL,
+    lines_total INTEGER NOT NULL,
+    lines_hit INTEGER NOT NULL,
+    diagnostics_json TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE INDEX coverage_imports_repository
+    ON coverage_imports(repository_id, imported_at);
+
+CREATE TABLE coverage_file_records (
+    id INTEGER PRIMARY KEY,
+    import_id INTEGER NOT NULL REFERENCES coverage_imports(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    report_path TEXT NOT NULL,
+    remap_status TEXT NOT NULL,
+    lines_total INTEGER NOT NULL,
+    lines_hit INTEGER NOT NULL
+);
+
+CREATE INDEX coverage_file_records_import
+    ON coverage_file_records(import_id);
+
+CREATE TABLE coverage_line_records (
+    id INTEGER PRIMARY KEY,
+    import_id INTEGER NOT NULL REFERENCES coverage_imports(id) ON DELETE CASCADE,
+    file_path TEXT NOT NULL,
+    line INTEGER NOT NULL,
+    hits INTEGER NOT NULL
+);
+
+CREATE INDEX coverage_line_records_import
+    ON coverage_line_records(import_id, file_path);
+"#;
+
+// One row per explicit policy evaluation. The violations are stored as JSON so
+// the next evaluation can report what is new and what was resolved.
+const MIGRATION_7: &str = r#"
+CREATE TABLE architecture_evaluations (
+    id INTEGER PRIMARY KEY,
+    repository_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+    evaluated_at TEXT NOT NULL,
+    compliance REAL NOT NULL,
+    violations INTEGER NOT NULL,
+    errors INTEGER NOT NULL,
+    warnings INTEGER NOT NULL,
+    infos INTEGER NOT NULL,
+    violations_json TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE INDEX architecture_evaluations_repository
+    ON architecture_evaluations(repository_id, id);
+"#;
+
+// The names an import binds ("login" from `import { login } from "./auth"`).
+// They let Test Intelligence map a test to the exact source symbols it names,
+// without parsing anything twice.
+const MIGRATION_8: &str = r#"
+ALTER TABLE imports ADD COLUMN names_json TEXT NOT NULL DEFAULT '[]';
 "#;

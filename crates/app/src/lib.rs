@@ -5,10 +5,12 @@
 //! repository intelligence queries.
 
 pub mod alerts;
+pub mod archaeology;
 pub mod architecture;
 pub mod assistant;
 pub mod change;
 pub mod check;
+pub mod conversations;
 pub mod coverage;
 pub mod diff;
 pub mod drift;
@@ -16,8 +18,13 @@ pub mod export;
 pub mod flow;
 pub mod history;
 pub mod incident;
+pub mod intelligence;
+pub mod investigation_context;
+pub mod investigations;
 pub mod ownership;
+pub mod secrets;
 pub mod settings;
+pub mod test_intelligence;
 pub mod trace;
 pub mod views;
 
@@ -40,8 +47,10 @@ pub use codecursor_graph::ImpactReport;
 pub use codecursor_indexer::Stage;
 pub use codecursor_search::{ParsedQuery, SearchOutcome};
 pub use codecursor_storage::types::{
-    CommitRecord, FileRecord, FindingRecord, HistoryFrame, IndexRun, LanguageStat,
-    RelationshipRecord, RepositoryCounts, RepositoryRecord,
+    ArchitectureEvaluation, CommitRecord, ConversationRecord, CoverageFileRecord, CoverageImport,
+    FileRecord, FindingRecord, HistoryFrame, IndexRun, InvestigationEvidence, LanguageStat,
+    MessageRecord, NewArchitectureEvaluation, NewEvidence, NewInvestigation, NewMessage,
+    RelationshipRecord, RepositoryCounts, RepositoryRecord, SavedInvestigation,
 };
 pub use views::*;
 
@@ -717,21 +726,46 @@ impl AppService {
         Ok(self.database.counts(repository_id)?)
     }
 
-    /// Read the stored assistant configuration (disabled by default).
+    /// Read the stored assistant configuration (disabled by default). A
+    /// protected API key is decrypted in memory only.
     pub fn ai_config(&self) -> Result<AiConfig> {
-        match self.database.setting("ai.config")? {
-            Some(value) => match serde_json::from_str::<AiConfig>(&value) {
-                Ok(config) => Ok(config),
-                Err(_) => Ok(AiConfig::default()),
-            },
-            None => Ok(AiConfig::default()),
+        let mut config = match self.database.setting("ai.config")? {
+            Some(value) => serde_json::from_str::<AiConfig>(&value).unwrap_or_default(),
+            None => AiConfig::default(),
+        };
+        if let Some(key) = &config.api_key {
+            if secrets::is_protected(key) {
+                config.api_key = secrets::reveal_secret(key);
+            }
         }
+        Ok(config)
     }
 
+    /// Store the assistant configuration. The API key is encrypted at rest on
+    /// Windows and is never written in plaintext there.
     pub fn save_ai_config(&self, config: &AiConfig) -> Result<()> {
         config.validate()?;
+        let mut stored = config.clone();
+        if let Some(key) = &config.api_key {
+            let trimmed = key.trim();
+            if !trimmed.is_empty() && !secrets::is_protected(trimmed) {
+                match secrets::protect_secret(trimmed) {
+                    Some(protected) => stored.api_key = Some(protected),
+                    None => {
+                        #[cfg(windows)]
+                        return Err(AppError::Invalid(
+                            "the API key could not be protected with Windows DPAPI".to_string(),
+                        ));
+                        #[cfg(not(windows))]
+                        {
+                            stored.api_key = Some(trimmed.to_string());
+                        }
+                    }
+                }
+            }
+        }
         let encoded =
-            serde_json::to_string(config).map_err(|error| AppError::Invalid(error.to_string()))?;
+            serde_json::to_string(&stored).map_err(|error| AppError::Invalid(error.to_string()))?;
         self.database.set_setting("ai.config", &encoded)?;
         Ok(())
     }

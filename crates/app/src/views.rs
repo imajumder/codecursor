@@ -129,6 +129,17 @@ pub struct FileSource {
     pub bytes: u64,
 }
 
+/// One navigable evidence reference in an assistant answer. Every citation
+/// comes from the context bundle, so it exists in the index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssistantCitation {
+    pub path: String,
+    /// 0 when the reference is the file itself rather than a line.
+    pub line: u32,
+    /// `file`, `symbol` or `finding`.
+    pub kind: String,
+}
+
 /// Assistant answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssistantAnswer {
@@ -139,6 +150,7 @@ pub struct AssistantAnswer {
     pub latency_ms: u64,
     pub context_chars: usize,
     pub sources: Vec<String>,
+    pub citations: Vec<AssistantCitation>,
 }
 
 /// What the time-lapse can show, and why it cannot show anything yet.

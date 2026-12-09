@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, errorMessage } from "../api";
-import { Badge, ErrorBox, KeyValue, Meter, Section, Spinner, StatCard, Tabs } from "../components";
+import { Badge, ErrorBox, KeyValue, Meter, Metric, Section, Spinner, StatCard, Tabs } from "../components";
 import { ExportButtons } from "../export";
 import { useI18n } from "../i18n";
-import { useApp } from "../store";
+import { useApp, type ViewId } from "../store";
 import { hslVar, seriesColors } from "../theme";
 
 type OverviewTab = "composition" | "resolution" | "runs";
@@ -14,6 +14,10 @@ export default function Overview({ repositoryId }: { repositoryId: number }) {
   const overview = useQuery({
     queryKey: ["overview", repositoryId],
     queryFn: () => api.overview(repositoryId),
+  });
+  const intelligence = useQuery({
+    queryKey: ["intelligence-overview", repositoryId],
+    queryFn: () => api.intelligenceOverview(repositoryId),
   });
 
   const theme = useApp((state) => state.theme);
@@ -34,6 +38,14 @@ export default function Overview({ repositoryId }: { repositoryId: number }) {
   const health = data.health;
   const healthTone = health.score >= 90 ? "success" : health.score >= 70 ? "primary" : health.score >= 50 ? "warning" : "danger";
   const severityTotal = Math.max(1, data.quality.total);
+  const quickActions: { id: ViewId; key: string }[] = [
+    { id: "change", key: "intelligence.quickChange" },
+    { id: "incident", key: "intelligence.quickIncident" },
+    { id: "flow", key: "intelligence.quickFlow" },
+    { id: "rules", key: "intelligence.quickRules" },
+    { id: "tests", key: "intelligence.quickTests" },
+  ];
+  const pulse = intelligence.data;
 
   return (
     <div className="flex flex-col gap-4">
@@ -68,6 +80,84 @@ export default function Overview({ repositoryId }: { repositoryId: number }) {
           hint={t("overview.cycleFiles", { files: counts.cycle_members })}
         />
       </div>
+
+      <Section title={t("intelligence.title")} subtitle={t("intelligence.hint")} dense>
+        {intelligence.isLoading ? (
+          <div className="p-3">
+            <Spinner label={t("intelligence.loading")} />
+          </div>
+        ) : intelligence.isError ? (
+          <div className="p-3">
+            <ErrorBox message={errorMessage(intelligence.error)} />
+          </div>
+        ) : pulse ? (
+          <div className="flex flex-col gap-3 p-3">
+            <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
+              <Metric
+                label={t("intelligence.architecture")}
+                value={pulse.architecture ? pulse.architecture.compliance.toFixed(1) + "%" : "–"}
+                tone={
+                  pulse.architecture
+                    ? pulse.architecture.errors > 0
+                      ? "danger"
+                      : "success"
+                    : undefined
+                }
+                hint={
+                  pulse.architecture
+                    ? t("intelligence.violations", { count: pulse.architecture.violations })
+                    : t("intelligence.noPolicy")
+                }
+              />
+              <Metric
+                label={t("intelligence.change")}
+                value={pulse.change?.classification ?? "–"}
+                hint={
+                  pulse.change
+                    ? t("intelligence.changeHint", {
+                        files: pulse.change.changed,
+                        affected: pulse.change.affected,
+                      })
+                    : undefined
+                }
+              />
+              <Metric
+                label={t("intelligence.investigations")}
+                value={pulse.investigations}
+                hint={t("intelligence.staleHint", { count: pulse.stale_investigations })}
+              />
+              <Metric
+                label={t("intelligence.history")}
+                value={pulse.history_frames}
+                hint={
+                  pulse.latest_frame
+                    ? t("intelligence.latestHint", {
+                        ordinal: pulse.latest_frame.ordinal,
+                        health: pulse.latest_frame.health,
+                      })
+                    : undefined
+                }
+              />
+              <Metric
+                label={t("intelligence.coverage")}
+                value={pulse.coverage_imported ? t("intelligence.imported") : t("intelligence.notImported")}
+              />
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {quickActions.map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  className="btn h-7 px-2 text-[10.5px]"
+                  onClick={() => setView(action.id)}
+                >
+                  {t(action.key)}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </Section>
 
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_330px]">
         <div className="flex flex-col gap-4">

@@ -1,15 +1,22 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Activity,
+  AlertTriangle,
   Binary,
   BookOpen,
   Bot,
   Boxes,
   Braces,
   Command,
+  Copy,
   CornerDownLeft,
+  FlaskConical,
+  FolderOpen,
   FolderPlus,
+  Minus,
   GitBranch,
+  GitCompare,
   LayoutDashboard,
   History as HistoryIcon,
   Moon,
@@ -20,9 +27,11 @@ import {
   Search,
   Settings as SettingsIcon,
   ShieldCheck,
+  Square,
   Sun,
   Users,
   Waypoints,
+  X,
 } from "lucide-react";
 import { api, backendAvailable, errorMessage } from "./api";
 import type { RepositorySummary } from "./api";
@@ -34,6 +43,13 @@ import { version } from "../package.json";
 import Overview from "./views/Overview";
 import Architecture from "./views/Architecture";
 import ArchitectureRules from "./views/ArchitectureRules";
+import ChangeRadar from "./views/ChangeRadar";
+import IncidentMode from "./views/IncidentMode";
+import DataFlow from "./views/DataFlow";
+import Drift from "./views/Drift";
+import Archaeology from "./views/Archaeology";
+import TestIntelligence from "./views/TestIntelligence";
+import Investigations from "./views/Investigations";
 import Explorer from "./views/Explorer";
 import SearchView from "./views/SearchView";
 import Impact from "./views/Impact";
@@ -58,23 +74,46 @@ interface NavGroup {
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    labelKey: "nav.analyze",
+    labelKey: "nav.workspace",
+    items: [{ id: "overview", labelKey: "nav.overview", icon: LayoutDashboard }],
+  },
+  {
+    labelKey: "nav.understand",
     items: [
-      { id: "overview", labelKey: "nav.overview", icon: LayoutDashboard },
       { id: "architecture", labelKey: "nav.architecture", icon: Boxes },
-      { id: "rules", labelKey: "nav.rules", icon: Scale },
-      { id: "quality", labelKey: "nav.quality", icon: ShieldCheck },
-      { id: "impact", labelKey: "nav.impact", icon: Waypoints },
-      { id: "history", labelKey: "nav.history", icon: HistoryIcon },
-      { id: "ownership", labelKey: "nav.ownership", icon: Users },
+      { id: "flow", labelKey: "nav.flow", icon: Waypoints },
+      { id: "explorer", labelKey: "nav.explorer", icon: Braces },
+      { id: "search", labelKey: "nav.search", icon: Search },
     ],
   },
   {
-    labelKey: "nav.inspect",
+    labelKey: "nav.investigate",
     items: [
-      { id: "explorer", labelKey: "nav.explorer", icon: Braces },
-      { id: "search", labelKey: "nav.search", icon: Search },
+      { id: "change", labelKey: "nav.change", icon: GitCompare },
+      { id: "incident", labelKey: "nav.incident", icon: AlertTriangle },
+      { id: "tests", labelKey: "nav.tests", icon: FlaskConical },
+      { id: "investigations", labelKey: "nav.investigations", icon: FolderOpen },
+    ],
+  },
+  {
+    labelKey: "nav.govern",
+    items: [{ id: "rules", labelKey: "nav.rules", icon: Scale }],
+  },
+  {
+    labelKey: "nav.evolution",
+    items: [
+      { id: "drift", labelKey: "nav.drift", icon: Activity },
+      { id: "archaeology", labelKey: "nav.archaeology", icon: HistoryIcon },
       { id: "git", labelKey: "nav.git", icon: GitBranch },
+      { id: "ownership", labelKey: "nav.ownership", icon: Users },
+      { id: "history", labelKey: "nav.history", icon: HistoryIcon },
+    ],
+  },
+  {
+    labelKey: "nav.analyze",
+    items: [
+      { id: "quality", labelKey: "nav.quality", icon: ShieldCheck },
+      { id: "impact", labelKey: "nav.impact", icon: Waypoints },
     ],
   },
   {
@@ -96,6 +135,16 @@ const TITLES: Record<ViewId, { titleKey: string; hintKey: string }> = {
   explorer: { titleKey: "view.explorer.title", hintKey: "view.explorer.hint" },
   search: { titleKey: "view.search.title", hintKey: "view.search.hint" },
   impact: { titleKey: "view.impact.title", hintKey: "view.impact.hint" },
+  change: { titleKey: "view.change.title", hintKey: "view.change.hint" },
+  incident: { titleKey: "view.incident.title", hintKey: "view.incident.hint" },
+  tests: { titleKey: "view.tests.title", hintKey: "view.tests.hint" },
+  investigations: {
+    titleKey: "view.investigations.title",
+    hintKey: "view.investigations.hint",
+  },
+  flow: { titleKey: "view.flow.title", hintKey: "view.flow.hint" },
+  drift: { titleKey: "view.drift.title", hintKey: "view.drift.hint" },
+  archaeology: { titleKey: "view.archaeology.title", hintKey: "view.archaeology.hint" },
   history: { titleKey: "view.history.title", hintKey: "view.history.hint" },
   git: { titleKey: "view.git.title", hintKey: "view.git.hint" },
   quality: { titleKey: "view.quality.title", hintKey: "view.quality.hint" },
@@ -348,16 +397,22 @@ export default function App() {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-16 flex-wrap items-center gap-3 border-b border-line bg-sidebar/60 px-5">
-          <div className="min-w-0 flex-1">
-            <h1 className="truncate text-[17px] font-semibold leading-tight tracking-[-0.01em]">
+        <header
+          data-tauri-drag-region
+          className="flex h-16 items-center gap-3 border-b border-line bg-sidebar/60 px-5"
+        >
+          <div data-tauri-drag-region className="min-w-0 flex-1">
+            <h1
+              data-tauri-drag-region
+              className="truncate text-[17px] font-semibold leading-tight tracking-[-0.01em]"
+            >
               {t(TITLES[view].titleKey)}
             </h1>
-            <p className="truncate text-[11.5px] text-muted">
+            <p data-tauri-drag-region className="truncate text-[11.5px] text-muted">
               {current ? t(TITLES[view].hintKey) : t("header.addRepository")}
             </p>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             {repositories.data && repositories.data.length > 0 ? (
               <div className="flex items-center gap-1.5 rounded-[7px] border border-line bg-card px-2 py-1">
                 <span className="font-mono text-[10px] uppercase tracking-wide text-muted">{t("header.repo")}</span>
@@ -399,6 +454,11 @@ export default function App() {
                 <RefreshCw className={"h-3.5 w-3.5 " + (busy === "index" ? "animate-spin" : "")} />
                 {busy === "index" ? t("header.indexing") : t("header.reindex")}
               </button>
+            ) : null}
+            {backendAvailable ? (
+              <div className="ml-1 flex items-center gap-0.5 border-l border-line pl-2">
+                <WindowControls />
+              </div>
             ) : null}
           </div>
         </header>
@@ -735,6 +795,71 @@ function CommandPalette({
   );
 }
 
+/** Custom window chrome: the window is undecorated, so these are the only controls. */
+function WindowControls() {
+  const { t } = useI18n();
+  const [maximized, setMaximized] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    // Restoring or maximizing from the OS (double click, Win+arrow) also
+    // resizes the window, so the icon follows the real state.
+    const sync = () => {
+      void api
+        .windowIsMaximized()
+        .then((value) => {
+          if (active) setMaximized(value);
+        })
+        .catch(() => {});
+    };
+    sync();
+    window.addEventListener("resize", sync);
+    return () => {
+      active = false;
+      window.removeEventListener("resize", sync);
+    };
+  }, []);
+
+  const toggle = () => {
+    void api
+      .windowToggleMaximize()
+      .then((value) => setMaximized(value))
+      .catch(() => {});
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        className="window-control"
+        onClick={() => void api.windowMinimize()}
+        title={t("window.minimize")}
+        aria-label={t("window.minimize")}
+      >
+        <Minus className="h-3.5 w-3.5" />
+      </button>
+      <button
+        type="button"
+        className="window-control"
+        onClick={toggle}
+        title={maximized ? t("window.restore") : t("window.maximize")}
+        aria-label={maximized ? t("window.restore") : t("window.maximize")}
+      >
+        {maximized ? <Copy className="h-3 w-3" /> : <Square className="h-3 w-3" />}
+      </button>
+      <button
+        type="button"
+        className="window-control window-control-close"
+        onClick={() => void api.windowClose()}
+        title={t("window.close")}
+        aria-label={t("window.close")}
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
+    </>
+  );
+}
+
 function RepositoryView({ view }: { view: ViewId }) {
   const repositoryId = useApp((state) => state.repositoryId);
   const { t } = useI18n();
@@ -754,6 +879,20 @@ function RepositoryView({ view }: { view: ViewId }) {
       return <SearchView repositoryId={repositoryId} />;
     case "impact":
       return <Impact repositoryId={repositoryId} />;
+    case "change":
+      return <ChangeRadar repositoryId={repositoryId} />;
+    case "incident":
+      return <IncidentMode repositoryId={repositoryId} />;
+    case "tests":
+      return <TestIntelligence repositoryId={repositoryId} />;
+    case "investigations":
+      return <Investigations repositoryId={repositoryId} />;
+    case "flow":
+      return <DataFlow repositoryId={repositoryId} />;
+    case "drift":
+      return <Drift repositoryId={repositoryId} />;
+    case "archaeology":
+      return <Archaeology repositoryId={repositoryId} />;
     case "history":
       return <History repositoryId={repositoryId} />;
     case "git":

@@ -3,9 +3,11 @@
 use codecursor_sqlite::{Row, Value};
 
 use crate::types::{
-    CoChange, CommitFileRecord, CommitRecord, EdgeRecord, FileFilter, FileRecord, FileSort,
-    FindingRecord, HistoryFrame, HistoryMeta, HistorySkip, HotFile, ImportRecord, LanguageStat,
-    RelationshipRecord, RepositoryCounts, SymbolRecord,
+    ArchitectureEvaluation, CoChange, CommitFileRecord, CommitRecord, ConversationRecord,
+    CoverageFileRecord, CoverageImport, CoverageLineRecord, EdgeRecord, FileFilter, FileRecord,
+    FileSort, FindingRecord, HistoryFrame, HistoryMeta, HistorySkip, HotFile, ImportRecord,
+    InvestigationEvidence, LanguageStat, MessageRecord, PathCommitStats, RelationshipRecord,
+    RepositoryCounts, SavedInvestigation, SymbolRecord,
 };
 use crate::{Database, Result};
 
@@ -172,7 +174,7 @@ impl Database {
     pub fn imports_for_file(&self, file_id: i64) -> Result<Vec<ImportRecord>> {
         Ok(self.connection.query_all(
             "SELECT i.id, f.path, i.line, i.specifier, i.kind, i.status, i.package,
-                t.path AS target_path, i.detail
+                t.path AS target_path, i.detail, i.names_json
              FROM imports i
              JOIN files f ON f.id = i.file_id
              LEFT JOIN files t ON t.id = i.target_file_id
@@ -186,7 +188,7 @@ impl Database {
     pub fn imports_by_status(&self, repository_id: i64, status: &str) -> Result<Vec<ImportRecord>> {
         Ok(self.connection.query_all(
             "SELECT i.id, f.path, i.line, i.specifier, i.kind, i.status, i.package,
-                t.path AS target_path, i.detail
+                t.path AS target_path, i.detail, i.names_json
              FROM imports i
              JOIN files f ON f.id = i.file_id
              LEFT JOIN files t ON t.id = i.target_file_id
@@ -227,20 +229,72 @@ impl Database {
              FROM commits WHERE repository_id = ?1
              ORDER BY committed_at DESC, id DESC LIMIT ?2",
             &[Value::Integer(repository_id), Value::Integer(limit as i64)],
-            |row| {
-                Ok(CommitRecord {
-                    id: row.int(0)?,
-                    sha: row.text(1)?,
-                    author: row.text(2)?,
-                    email: row.text(3)?,
-                    committed_at: row.text(4)?,
-                    summary: row.text(5)?,
-                    files_changed: row.int(6)? as u32,
-                    insertions: row.int(7)? as u32,
-                    deletions: row.int(8)? as u32,
-                })
-            },
+            map_commit,
         )?)
+    }
+
+    /// Commits that touched any of the given paths, newest first.
+    pub fn commits_for_paths(
+        &self,
+        repository_id: i64,
+        paths: &[String],
+        limit: usize,
+    ) -> Result<Vec<CommitRecord>> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = String::from(
+            "SELECT DISTINCT c.id, c.sha, c.author, c.email, c.committed_at, c.summary,
+                    c.files_changed, c.insertions, c.deletions
+             FROM commits c JOIN commit_files f ON f.commit_id = c.id
+             WHERE c.repository_id = ?1 AND f.path IN (",
+        );
+        let mut params = vec![Value::Integer(repository_id)];
+        for (index, path) in paths.iter().enumerate() {
+            if index > 0 {
+                sql.push_str(", ");
+            }
+            sql.push('?');
+            params.push(Value::Text(path.clone()));
+        }
+        sql.push_str(") ORDER BY c.committed_at DESC, c.id DESC LIMIT ?");
+        params.push(Value::Integer(limit.clamp(1, 500) as i64));
+        Ok(self.connection.query_all(&sql, &params, map_commit)?)
+    }
+
+    /// Churn per path over the stored history.
+    pub fn path_commit_stats(
+        &self,
+        repository_id: i64,
+        paths: &[String],
+    ) -> Result<Vec<PathCommitStats>> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = String::from(
+            "SELECT f.path, COUNT(*), COALESCE(SUM(f.insertions), 0),
+                    COALESCE(SUM(f.deletions), 0), MAX(c.committed_at)
+             FROM commit_files f JOIN commits c ON c.id = f.commit_id
+             WHERE c.repository_id = ?1 AND f.path IN (",
+        );
+        let mut params = vec![Value::Integer(repository_id)];
+        for (index, path) in paths.iter().enumerate() {
+            if index > 0 {
+                sql.push_str(", ");
+            }
+            sql.push('?');
+            params.push(Value::Text(path.clone()));
+        }
+        sql.push_str(") GROUP BY f.path ORDER BY COUNT(*) DESC, f.path");
+        Ok(self.connection.query_all(&sql, &params, |row| {
+            Ok(PathCommitStats {
+                path: row.text(0)?,
+                commits: row.int(1)? as u32,
+                insertions: row.int(2)? as u32,
+                deletions: row.int(3)? as u32,
+                last_committed_at: row.opt_text(4)?,
+            })
+        })?)
     }
 
     pub fn commit_files(&self, commit_id: i64) -> Result<Vec<CommitFileRecord>> {
@@ -390,6 +444,237 @@ impl Database {
         })?)
     }
 
+    /// Saved investigations of a repository, newest first, optionally by kind.
+    pub fn investigations(
+        &self,
+        repository_id: i64,
+        kind: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SavedInvestigation>> {
+        let mut sql = String::from(
+            "SELECT id, repository_id, kind, title, description, created_at, updated_at,
+                    revision, run_id, payload_version, payload_json
+             FROM saved_investigations WHERE repository_id = ?1",
+        );
+        let mut params = vec![Value::Integer(repository_id)];
+        if let Some(kind) = kind {
+            sql.push_str(" AND kind = ?");
+            params.push(Value::Text(kind.to_string()));
+        }
+        sql.push_str(" ORDER BY updated_at DESC, id DESC LIMIT ?");
+        params.push(Value::Integer(limit.clamp(1, 500) as i64));
+        Ok(self
+            .connection
+            .query_all(&sql, &params, map_investigation)?)
+    }
+
+    /// One saved investigation, if it exists.
+    pub fn investigation(&self, id: i64) -> Result<Option<SavedInvestigation>> {
+        Ok(self
+            .connection
+            .query_all(
+                "SELECT id, repository_id, kind, title, description, created_at, updated_at,
+                        revision, run_id, payload_version, payload_json
+                 FROM saved_investigations WHERE id = ?1",
+                &[Value::Integer(id)],
+                map_investigation,
+            )?
+            .into_iter()
+            .next())
+    }
+
+    /// Evidence references of a saved investigation.
+    pub fn investigation_evidence(
+        &self,
+        investigation_id: i64,
+    ) -> Result<Vec<InvestigationEvidence>> {
+        Ok(self.connection.query_all(
+            "SELECT id, investigation_id, evidence_type, path, start_line, end_line, symbol,
+                    commit_sha, relationship, classification, label
+             FROM investigation_evidence WHERE investigation_id = ?1 ORDER BY id",
+            &[Value::Integer(investigation_id)],
+            map_evidence,
+        )?)
+    }
+
+    /// Number of evidence references of a saved investigation.
+    pub fn investigation_evidence_count(&self, investigation_id: i64) -> Result<u32> {
+        Ok(self.connection.query_scalar_i64(
+            "SELECT COUNT(*) FROM investigation_evidence WHERE investigation_id = ?1",
+            &[Value::Integer(investigation_id)],
+        )? as u32)
+    }
+
+    /// Stored assistant conversations of a repository, newest first.
+    pub fn conversations(
+        &self,
+        repository_id: i64,
+        limit: usize,
+    ) -> Result<Vec<ConversationRecord>> {
+        Ok(self.connection.query_all(
+            "SELECT c.id, c.repository_id, c.title, c.created_at, c.updated_at,
+                    (SELECT COUNT(*) FROM ai_messages m WHERE m.conversation_id = c.id)
+             FROM ai_conversations c WHERE c.repository_id = ?1
+             ORDER BY c.updated_at DESC, c.id DESC LIMIT ?2",
+            &[
+                Value::Integer(repository_id),
+                Value::Integer(limit.clamp(1, 200) as i64),
+            ],
+            map_conversation,
+        )?)
+    }
+
+    /// One stored conversation, if it exists.
+    pub fn conversation(&self, id: i64) -> Result<Option<ConversationRecord>> {
+        Ok(self
+            .connection
+            .query_all(
+                "SELECT c.id, c.repository_id, c.title, c.created_at, c.updated_at,
+                        (SELECT COUNT(*) FROM ai_messages m WHERE m.conversation_id = c.id)
+                 FROM ai_conversations c WHERE c.id = ?1",
+                &[Value::Integer(id)],
+                map_conversation,
+            )?
+            .into_iter()
+            .next())
+    }
+
+    /// Messages of a conversation, oldest first.
+    pub fn conversation_messages(&self, conversation_id: i64) -> Result<Vec<MessageRecord>> {
+        Ok(self.connection.query_all(
+            "SELECT id, conversation_id, role, content, context_json, created_at
+             FROM ai_messages WHERE conversation_id = ?1 ORDER BY id",
+            &[Value::Integer(conversation_id)],
+            |row| {
+                Ok(MessageRecord {
+                    id: row.int(0)?,
+                    conversation_id: row.int(1)?,
+                    role: row.text(2)?,
+                    content: row.text(3)?,
+                    context_json: row.text(4)?,
+                    created_at: row.text(5)?,
+                })
+            },
+        )?)
+    }
+
+    /// Stored architecture evaluations, newest first.
+    pub fn architecture_evaluations(
+        &self,
+        repository_id: i64,
+        limit: usize,
+    ) -> Result<Vec<ArchitectureEvaluation>> {
+        Ok(self.connection.query_all(
+            "SELECT id, repository_id, evaluated_at, compliance, violations, errors, warnings,
+                    infos, violations_json
+             FROM architecture_evaluations WHERE repository_id = ?1
+             ORDER BY id DESC LIMIT ?2",
+            &[
+                Value::Integer(repository_id),
+                Value::Integer(limit.clamp(1, 100) as i64),
+            ],
+            |row| {
+                Ok(ArchitectureEvaluation {
+                    id: row.int(0)?,
+                    repository_id: row.int(1)?,
+                    evaluated_at: row.text(2)?,
+                    compliance: row.value(3)?.as_f64().unwrap_or(0.0),
+                    violations: row.int(4)? as u32,
+                    errors: row.int(5)? as u32,
+                    warnings: row.int(6)? as u32,
+                    infos: row.int(7)? as u32,
+                    violations_json: row.text(8)?,
+                })
+            },
+        )?)
+    }
+
+    /// The newest stored evaluation, if any.
+    pub fn latest_architecture_evaluation(
+        &self,
+        repository_id: i64,
+    ) -> Result<Option<ArchitectureEvaluation>> {
+        Ok(self
+            .architecture_evaluations(repository_id, 1)?
+            .into_iter()
+            .next())
+    }
+
+    /// Stored coverage imports, newest first.
+    pub fn coverage_imports(
+        &self,
+        repository_id: i64,
+        limit: usize,
+    ) -> Result<Vec<CoverageImport>> {
+        Ok(self.connection.query_all(
+            "SELECT id, repository_id, format, fingerprint, revision, imported_at, source_path,
+                    file_count, lines_total, lines_hit, diagnostics_json
+             FROM coverage_imports WHERE repository_id = ?1
+             ORDER BY imported_at DESC, id DESC LIMIT ?2",
+            &[
+                Value::Integer(repository_id),
+                Value::Integer(limit.clamp(1, 500) as i64),
+            ],
+            map_coverage_import,
+        )?)
+    }
+
+    /// One stored coverage import, if it exists.
+    pub fn coverage_import(&self, id: i64) -> Result<Option<CoverageImport>> {
+        Ok(self
+            .connection
+            .query_all(
+                "SELECT id, repository_id, format, fingerprint, revision, imported_at, source_path,
+                        file_count, lines_total, lines_hit, diagnostics_json
+                 FROM coverage_imports WHERE id = ?1",
+                &[Value::Integer(id)],
+                map_coverage_import,
+            )?
+            .into_iter()
+            .next())
+    }
+
+    /// File records of one coverage import.
+    pub fn coverage_files(&self, import_id: i64) -> Result<Vec<CoverageFileRecord>> {
+        Ok(self.connection.query_all(
+            "SELECT id, import_id, path, report_path, remap_status, lines_total, lines_hit
+             FROM coverage_file_records WHERE import_id = ?1 ORDER BY path",
+            &[Value::Integer(import_id)],
+            |row| {
+                Ok(CoverageFileRecord {
+                    id: row.int(0)?,
+                    import_id: row.int(1)?,
+                    path: row.text(2)?,
+                    report_path: row.text(3)?,
+                    remap_status: row.text(4)?,
+                    lines_total: row.int(5)? as u32,
+                    lines_hit: row.int(6)? as u32,
+                })
+            },
+        )?)
+    }
+
+    /// Line records of one coverage import, bounded.
+    pub fn coverage_lines(&self, import_id: i64, limit: usize) -> Result<Vec<CoverageLineRecord>> {
+        Ok(self.connection.query_all(
+            "SELECT id, import_id, file_path, line, hits FROM coverage_line_records
+             WHERE import_id = ?1 ORDER BY file_path, line LIMIT ?2",
+            &[
+                Value::Integer(import_id),
+                Value::Integer(limit.clamp(1, 2_000_000) as i64),
+            ],
+            |row| {
+                Ok(CoverageLineRecord {
+                    id: row.int(0)?,
+                    import_id: row.int(1)?,
+                    file_path: row.text(2)?,
+                    line: row.int(3)? as u32,
+                    hits: row.int(4)? as u32,
+                })
+            },
+        )?)
+    }
+
     /// Finding counts grouped by rule and severity.
     pub fn finding_summary(&self, repository_id: i64) -> Result<Vec<(String, String, u32)>> {
         Ok(self.connection.query_all(
@@ -413,7 +698,7 @@ impl Database {
     pub fn all_imports(&self, repository_id: i64) -> Result<Vec<ImportRecord>> {
         Ok(self.connection.query_all(
             "SELECT i.id, f.path, i.line, i.specifier, i.kind, i.status, i.package,
-                t.path AS target_path, i.detail
+                t.path AS target_path, i.detail, i.names_json
              FROM imports i
              JOIN files f ON f.id = i.file_id
              LEFT JOIN files t ON t.id = i.target_file_id
@@ -484,6 +769,79 @@ fn map_symbol(row: &Row) -> codecursor_sqlite::Result<SymbolRecord> {
     })
 }
 
+fn map_coverage_import(row: &Row) -> codecursor_sqlite::Result<CoverageImport> {
+    Ok(CoverageImport {
+        id: row.int(0)?,
+        repository_id: row.int(1)?,
+        format: row.text(2)?,
+        fingerprint: row.text(3)?,
+        revision: row.opt_text(4)?,
+        imported_at: row.text(5)?,
+        source_path: row.text(6)?,
+        file_count: row.int(7)? as u32,
+        lines_total: row.int(8)? as u32,
+        lines_hit: row.int(9)? as u32,
+        diagnostics_json: row.text(10)?,
+    })
+}
+
+fn map_conversation(row: &Row) -> codecursor_sqlite::Result<ConversationRecord> {
+    Ok(ConversationRecord {
+        id: row.int(0)?,
+        repository_id: row.int(1)?,
+        title: row.text(2)?,
+        created_at: row.text(3)?,
+        updated_at: row.text(4)?,
+        messages: row.int(5)? as u32,
+    })
+}
+
+fn map_commit(row: &Row) -> codecursor_sqlite::Result<CommitRecord> {
+    Ok(CommitRecord {
+        id: row.int(0)?,
+        sha: row.text(1)?,
+        author: row.text(2)?,
+        email: row.text(3)?,
+        committed_at: row.text(4)?,
+        summary: row.text(5)?,
+        files_changed: row.int(6)? as u32,
+        insertions: row.int(7)? as u32,
+        deletions: row.int(8)? as u32,
+    })
+}
+
+fn map_investigation(row: &Row) -> codecursor_sqlite::Result<SavedInvestigation> {
+    Ok(SavedInvestigation {
+        id: row.int(0)?,
+        repository_id: row.int(1)?,
+        kind: row.text(2)?,
+        title: row.text(3)?,
+        description: row.text(4)?,
+        created_at: row.text(5)?,
+        updated_at: row.text(6)?,
+        revision: row.opt_text(7)?,
+        run_id: row.get_opt(8)?,
+        payload_version: row.int(9)?,
+        payload_json: row.text(10)?,
+    })
+}
+
+fn map_evidence(row: &Row) -> codecursor_sqlite::Result<InvestigationEvidence> {
+    Ok(InvestigationEvidence {
+        id: row.int(0)?,
+        investigation_id: row.int(1)?,
+        evidence_type: row.text(2)?,
+        path: row.opt_text(3)?,
+        start_line: row.get_opt::<i64>(4)?.map(|value| value as u32),
+        end_line: row.get_opt::<i64>(5)?.map(|value| value as u32),
+        symbol: row.opt_text(6)?,
+        commit_sha: row.opt_text(7)?,
+        relationship: row.opt_text(8)?,
+        classification: row.text(9)?,
+        label: row.text(10)?,
+    })
+}
+
 fn map_import(row: &Row) -> codecursor_sqlite::Result<ImportRecord> {
     Ok(ImportRecord {
         id: row.int(0)?,
@@ -495,6 +853,7 @@ fn map_import(row: &Row) -> codecursor_sqlite::Result<ImportRecord> {
         package: row.opt_text(6)?,
         target: row.opt_text(7)?,
         detail: row.text(8)?,
+        imported_names: serde_json::from_str(&row.text(9)?).unwrap_or_default(),
     })
 }
 

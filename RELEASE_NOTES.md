@@ -1,3 +1,70 @@
+# CodeCursor 0.7.0
+
+Investigation Intelligence. The engines introduced in 0.6.0 now have their desktop workspaces, a shared investigation
+store and a grounded AI layer that connects them. The architecture is unchanged: one Rust service layer, one SQLite
+knowledge base, React only presenting what Rust computed.
+
+## New workspaces
+
+- **Change Radar** - analyze the working tree, the staged index or a revision range, optionally with an LCOV or
+  Cobertura report. Overview (deterministic impact classification and contributing factors), Dependencies (Cytoscape
+  graph plus the depth tree), Tests (candidate tests by confidence, coverage and remapping diagnostics), Architecture
+  (violations touching the change) and History (churn, contributors, recent commits, co-changes). The JSON report is
+  written through the native Windows save dialog.
+- **Incident Mode** - paste or import a stack trace from six dialects, resolve frames against the index, inspect
+  source context, dependencies, dependents, ownership, churn and candidate tests, and read evidence classified as
+  FACT, CORRELATION or HYPOTHESIS.
+- **Data Flow Explorer** - literal Express/Fastify routes, FastAPI/Flask decorators and fetch/axios client references,
+  with client-to-endpoint edges only on literal path matches, filters and a provenance inspector.
+- Coverage import dialog with explicit ambiguous and unmatched path reporting.
+- **Architecture drift** - trend chart and frame comparison over the stored time-lapse.
+- **Code archaeology** - per-file Git history, contributors, co-changes and graph relationships.
+- **Test Intelligence** - discover supported tests, their cases, and their source mappings with honest confidence
+  labels.
+
+## Architecture governance
+
+The Architecture rules screen now has a visual layer and rule editor that edits the typed model and lets Rust
+serialize and re-validate it before it replaces the TOML, plus layer ordering, a Cytoscape layer graph with aggregated
+and violating edges, and a three-panel layout with a selection inspector.
+
+## Saved investigations (schema v5)
+
+`saved_investigations` and `investigation_evidence` store a result snapshot plus stable pointers to the repository
+evidence. Reports are never silently refreshed: they are marked historical when the index run moved on, and can be
+renamed, reopened or deleted. Incident Mode saves and reopens them today.
+
+## AI investigation layer
+
+The assistant receives an investigation context assembled in Rust from the module that produced it (change,
+incident, data flow, drift, archaeology, tests or architecture rules). Answers carry citations built only from the
+grounded bundle - never paths invented by a model - and the system prompt treats repository content as untrusted
+evidence and asks for separated findings, interpretation, recommendations and unknowns.
+
+## Desktop shell
+
+- Undecorated window with custom minimize, maximize/restore and close controls merged into the top bar; it always
+  opens maximized, never fullscreen.
+- No overscroll or scroll chaining in any pane or tab.
+- Navigation regrouped into Workspace, Understand, Investigate, Govern, Evolution, Analyze, Knowledge and System, with
+  an Intelligence Overview pulse and quick actions on the home screen.
+
+## Performance
+
+Selective Monaco language loading: the monaco chunk went from 2,760.11 kB to 2,355.33 kB (gzip 700.49 -> 607.67 kB).
+
+## Verification
+
+220 Rust tests pass, clippy is clean, formatting is clean; the frontend type check, production bundle, command
+contract (56/56/56), i18n parity (918 keys per language) and theme parity (15 tokens) pass; the Windows x64 installer
+is built with a SHA-256 checksum.
+
+## Deferred (documented in `docs/v0.7.0/`)
+
+Coverage persistence and comparison, a standalone Investigations list screen, layer-graph rule exceptions, deeper
+Data Flow chains, symbol-level archaeology, and remote HTTPS model transport (no TLS crate is available offline; no
+insecure workaround was added).
+
 # CodeCursor 0.6.0
 
 The Software Intelligence foundation: one repository knowledge model, with architecture governance, change

@@ -225,6 +225,9 @@ fn print_help() {
     println!("  investigate <repo> <trace-file>   investigate a stack trace against the index");
     println!("  flow <repo> [path]        supported API endpoints and client references");
     println!("  drift <repo> [from] [to]  compare two stored time-lapse frames");
+    println!("  archaeology <repo> <path>  commit history, churn and co-changes of a file");
+    println!("  tests <repo>              discovered test files, cases and source mappings");
+    println!("  bench <repo>              time each intelligence service on this repository");
     println!("  git <repo>                commits, hotspots and co-changes");
     println!("  ask <repo> <question>     grounded assistant answer");
     println!("  rules                     list the quality rules");
@@ -722,6 +725,62 @@ fn run() -> Result<ExitCode, String> {
             );
             Ok(ExitCode::SUCCESS)
         }
+        "archaeology" => {
+            let id = repository_id(&service, &args)?;
+            let path = args
+                .positional
+                .get(1)
+                .ok_or("archaeology needs a file path")?;
+            let view = service
+                .archaeology(id, path)
+                .map_err(|error| error.to_string())?;
+            if args.json {
+                return print_json(&view);
+            }
+            println!(
+                "{}: {} | {} commits, +{} -{}, last {}",
+                view.repository,
+                view.path,
+                view.commits,
+                view.insertions,
+                view.deletions,
+                view.last_committed_at.as_deref().unwrap_or("-")
+            );
+            if let Some(introduced) = &view.introduction {
+                let short: String = introduced.sha.chars().take(7).collect();
+                println!(
+                    "  introduced {} {} {}",
+                    short, introduced.committed_at, introduced.summary
+                );
+            }
+            for commit in &view.history {
+                let short: String = commit.sha.chars().take(7).collect();
+                println!(
+                    "  {} {} [{} +{} -{}] {}",
+                    short,
+                    commit.committed_at,
+                    commit.change_type,
+                    commit.insertions,
+                    commit.deletions,
+                    commit.summary
+                );
+            }
+            for contributor in &view.contributors {
+                println!(
+                    "  contributor {} {} commits ({:.0}%)",
+                    contributor.author,
+                    contributor.commits,
+                    contributor.share * 100.0
+                );
+            }
+            for pair in &view.co_changes {
+                println!(
+                    "  co-change {} + {} ({}x)",
+                    pair.left, pair.right, pair.commits
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         "drift" => {
             let id = repository_id(&service, &args)?;
             let from = args.positional.get(1).and_then(|value| value.parse().ok());
@@ -777,6 +836,83 @@ fn run() -> Result<ExitCode, String> {
                     comparison.new_violation_total,
                     comparison.resolved_violation_total
                 );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        "bench" => {
+            let id = repository_id(&service, &args)?;
+            println!("timings (single run, milliseconds):");
+            let start = std::time::Instant::now();
+            service.overview(id).map_err(|error| error.to_string())?;
+            report_timing("overview", start);
+            let start = std::time::Instant::now();
+            service.quality(id).map_err(|error| error.to_string())?;
+            report_timing("quality", start);
+            let start = std::time::Instant::now();
+            if service.architecture_check(id).is_ok() {
+                report_timing("architecture-check", start);
+            } else {
+                println!("  {:<22} skipped (no valid policy)", "architecture-check");
+            }
+            let start = std::time::Instant::now();
+            service
+                .change_radar(id, None, None, false, 3, None)
+                .map_err(|error| error.to_string())?;
+            report_timing("change-radar", start);
+            let start = std::time::Instant::now();
+            service.flow(id, None).map_err(|error| error.to_string())?;
+            report_timing("data-flow", start);
+            let start = std::time::Instant::now();
+            service
+                .drift(id, None, None)
+                .map_err(|error| error.to_string())?;
+            report_timing("drift", start);
+            let start = std::time::Instant::now();
+            service
+                .test_intelligence(id)
+                .map_err(|error| error.to_string())?;
+            report_timing("test-intelligence", start);
+            let start = std::time::Instant::now();
+            service
+                .relationships(id, None, None, None, 1000)
+                .map_err(|error| error.to_string())?;
+            report_timing("relationships", start);
+            let start = std::time::Instant::now();
+            service
+                .context_bundle(id, "benchmark", 20)
+                .map_err(|error| error.to_string())?;
+            report_timing("assistant-context", start);
+            Ok(ExitCode::SUCCESS)
+        }
+        "tests" => {
+            let id = repository_id(&service, &args)?;
+            let view = service
+                .test_intelligence(id)
+                .map_err(|error| error.to_string())?;
+            if args.json {
+                return print_json(&view);
+            }
+            println!(
+                "{}: {} test file(s), {} case(s), {} mapped, {} unmapped",
+                view.repository,
+                view.test_files.len(),
+                view.cases,
+                view.mapped,
+                view.unmapped
+            );
+            for framework in &view.frameworks {
+                println!("  framework {} {}", framework.0, framework.1);
+            }
+            for test in &view.test_files {
+                println!(
+                    "  {} [{}] {} case(s)",
+                    test.path,
+                    test.framework,
+                    test.cases.len()
+                );
+                for source in &test.mapped_sources {
+                    println!("      -> {} ({})", source.path, source.confidence);
+                }
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -1270,6 +1406,12 @@ fn run() -> Result<ExitCode, String> {
         }
         other => Err(format!("unknown command: {} (try --help)", other)),
     }
+}
+
+/// Prints how long an operation took. The harness never asserts a threshold:
+/// it reports what was measured on this machine and repository.
+fn report_timing(name: &str, start: std::time::Instant) {
+    println!("  {:<22} {} ms", name, start.elapsed().as_millis());
 }
 
 fn repository_id(service: &AppService, args: &Args) -> Result<i64, String> {

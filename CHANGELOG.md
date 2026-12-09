@@ -5,6 +5,51 @@ semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Persisted coverage imports (schema v6): each report keeps its format, fingerprint, Git revision, file records with
+  remapping status and line records. Two stored reports can be compared explicitly (lines gained and lost, per-file
+  deltas); imports from different runs are never merged.
+- Test Intelligence workspace: relationship graph, coverage comparison and ranked test impact next to the explorer.
+  The impact score is deterministic and documented (3 per directly imported changed file, 1 for a unique name match),
+  and aggregate coverage is shown as context, never as per-test attribution.
+- `test_impact`, `store_coverage`, `coverage_imports` and `compare_coverage` Tauri commands (60 total).
+
+## [0.7.0] - 2026-12-09
+
+### Added
+
+- Desktop workspaces for the v0.6 intelligence services: Change Radar (overview, dependency graph, tests and
+  coverage, architecture, history), Incident Mode, Data Flow Explorer, Architecture Drift and Code Archaeology.
+- Test Intelligence: framework discovery adapters (Jest/Vitest/Mocha, pytest/unittest, Rust attributes), test case
+  extraction, file-level source mapping with `PARSED`/`INFERRED` confidence, a CLI command and a desktop screen.
+- Code Archaeology service and CLI: per-file commit history, introduction, churn, contributors, co-changes and graph
+  relationships.
+- Saved investigations (schema v5): repository-scoped result snapshots with stable evidence references, staleness
+  against the latest index run, rename, delete and a save/reopen interface in Incident Mode.
+- Architecture rules visual editor: layers and rules edited as a structured model, serialized and re-validated by
+  Rust before replacing the TOML; layer ordering; Cytoscape layer graph with aggregated and violating edges; a
+  three-panel layout with a selection inspector.
+- AI investigation context assembled in Rust from each intelligence module, validated navigable citations, a
+  structured hardened prompt, and "Ask AI" entry points from seven screens.
+- Native save dialog (Win32 `GetSaveFileNameW`) for exporting the Change Radar report.
+- Navigation regrouped into Workspace / Understand / Investigate / Govern / Evolution / Analyze / Knowledge / System,
+  and an Intelligence Overview pulse on the home screen.
+- CLI commands `archaeology` and `tests`.
+
+### Changed
+
+- The window is undecorated with custom minimize / maximize-restore / close controls merged into the top bar, and it
+  always opens maximized (never fullscreen).
+- Monaco now loads only the language grammars the scanner can classify; the monaco chunk dropped from
+  2,760.11 kB to 2,355.33 kB (gzip 700.49 -> 607.67 kB).
+- Coverage path remapping reports ambiguous and unmatched paths instead of assigning an arbitrary file.
+
+### Fixed
+
+- The application no longer overscrolls or rubber-bands: scroll chaining is disabled in every pane and tab.
+- The frontend/backend contract checker normalised `boolean` into `booleanan`, hiding the `bool` mapping.
+
 ## [0.6.0] - 2026-12-09
 
 ### Added

@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::policy::{Layer, Policy, Rule, RuleKind, Severity};
 
@@ -25,7 +25,7 @@ pub struct GraphInput {
 }
 
 /// One rule violation with its evidence.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Violation {
     pub rule_id: String,
     pub rule_name: String,
@@ -57,6 +57,16 @@ pub struct LayerSummary {
     pub files: usize,
 }
 
+/// Aggregated dependencies between two layers (or `unassigned`) and how many
+/// rule violations they carry.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct LayerEdge {
+    pub source: String,
+    pub target: String,
+    pub edges: usize,
+    pub violations: usize,
+}
+
 /// The deterministic result of one policy evaluation.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ComplianceReport {
@@ -66,6 +76,12 @@ pub struct ComplianceReport {
     pub counts: SeverityCounts,
     pub violations: Vec<Violation>,
     pub layers: Vec<LayerSummary>,
+    /// Aggregated edges between layers, including `unassigned`, with the
+    /// number of violations recorded on each pair.
+    pub layer_edges: Vec<LayerEdge>,
+    /// Files matched by no layer (first 200, sorted), and the total.
+    pub unassigned: Vec<String>,
+    pub unassigned_total: usize,
 }
 
 impl ComplianceReport {
@@ -109,6 +125,7 @@ pub fn evaluate(policy: &Policy, graph: &GraphInput) -> ComplianceReport {
             max: None,
             severity: Severity::Error,
             reason: Some("enabled by [architecture] forbid_cycles".to_string()),
+            exceptions: Vec::new(),
         });
     }
 
@@ -334,6 +351,22 @@ pub fn evaluate(policy: &Policy, graph: &GraphInput) -> ComplianceReport {
         }
     }
 
+    // Exceptions are globs over the evidence paths. They remove a violation,
+    // never add one, and an exception on a rule cannot silence another rule.
+    if rules.iter().any(|rule| !rule.exceptions.is_empty()) {
+        violations.retain(
+            |entry| match rules.iter().find(|rule| rule.id == entry.rule_id) {
+                Some(rule) if !rule.exceptions.is_empty() => {
+                    !rule.exceptions.iter().any(|pattern| {
+                        codecursor_scanner::gitignore::glob_match(pattern, &entry.source)
+                            || codecursor_scanner::gitignore::glob_match(pattern, &entry.target)
+                    })
+                }
+                _ => true,
+            },
+        );
+    }
+
     let evaluated_rules = rules
         .iter()
         .filter(|rule| rule.kind != RuleKind::PathExclusion)
@@ -358,7 +391,7 @@ pub fn evaluate(policy: &Policy, graph: &GraphInput) -> ComplianceReport {
         }
     }
 
-    let layers = policy
+    let layers: Vec<LayerSummary> = policy
         .layers
         .iter()
         .map(|layer| LayerSummary {
@@ -375,6 +408,48 @@ pub fn evaluate(policy: &Policy, graph: &GraphInput) -> ComplianceReport {
         })
         .collect();
 
+    let unassigned_all: Vec<String> = {
+        let mut list: Vec<String> = files
+            .iter()
+            .filter(|path| layer_of(path).is_none())
+            .map(|path| path.to_string())
+            .collect();
+        list.sort();
+        list
+    };
+    let unassigned_total = unassigned_all.len();
+    let unassigned: Vec<String> = unassigned_all.into_iter().take(200).collect();
+
+    let layer_name = |path: &str| -> String {
+        layer_of(path)
+            .map(|layer| layer.id.clone())
+            .unwrap_or_else(|| "unassigned".to_string())
+    };
+    let mut pairs: BTreeMap<(String, String), (usize, usize)> = BTreeMap::new();
+    for (source, target) in &edges {
+        let entry = pairs
+            .entry((layer_name(source), layer_name(target)))
+            .or_insert((0, 0));
+        entry.0 += 1;
+    }
+    for entry in &violations {
+        let pair = (layer_name(&entry.source), layer_name(&entry.target));
+        if let Some(slot) = pairs.get_mut(&pair) {
+            slot.1 += 1;
+        } else {
+            pairs.insert(pair, (0, 1));
+        }
+    }
+    let layer_edges: Vec<LayerEdge> = pairs
+        .into_iter()
+        .map(|((source, target), (edges, violations))| LayerEdge {
+            source,
+            target,
+            edges,
+            violations,
+        })
+        .collect();
+
     ComplianceReport {
         total_rules: rules.len(),
         evaluated_rules,
@@ -382,6 +457,9 @@ pub fn evaluate(policy: &Policy, graph: &GraphInput) -> ComplianceReport {
         counts,
         violations,
         layers,
+        layer_edges,
+        unassigned,
+        unassigned_total,
     }
 }
 
@@ -667,6 +745,45 @@ patterns = ["src/infra/**"]
         );
         assert_eq!(report.evaluated_rules, 2);
         assert_eq!(report.compliance, 50.0, "one of two rules fails");
+    }
+
+    #[test]
+    fn rule_exceptions_remove_matching_violations() {
+        let base = format!(
+            "[architecture]\nversion = 1\nforbid_cycles = false\n{LAYERS}\n[[rules]]\nid = \"no-ui-infra\"\nname = \"UI isolation\"\ntype = \"forbidden_dependency\"\nfrom = [\"ui\"]\nto = [\"infra\"]\n"
+        );
+        let input = graph(
+            &["src/ui/app.ts", "src/infra/db.ts"],
+            &[("src/ui/app.ts", "src/infra/db.ts")],
+        );
+        assert_eq!(evaluate(&policy(&base), &input).violations.len(), 1);
+        let unrelated = policy(&(base.clone() + "exceptions = [\"src/ui/generated/**\"]\n"));
+        assert_eq!(evaluate(&unrelated, &input).violations.len(), 1);
+        let excepted = policy(&(base + "exceptions = [\"src/ui/**\"]\n"));
+        assert!(evaluate(&excepted, &input).violations.is_empty());
+    }
+
+    #[test]
+    fn aggregates_layer_edges_and_unassigned_files() {
+        let policy = policy(&format!(
+            "[architecture]\nversion = 1\nforbid_cycles = false\n{LAYERS}\n[[rules]]\nid = \"no-ui-infra\"\nname = \"UI isolation\"\ntype = \"forbidden_dependency\"\nfrom = [\"ui\"]\nto = [\"infra\"]\n"
+        ));
+        let report = evaluate(
+            &policy,
+            &graph(
+                &["src/ui/app.ts", "src/infra/db.ts", "loose.ts"],
+                &[("src/ui/app.ts", "src/infra/db.ts")],
+            ),
+        );
+        let pair = report
+            .layer_edges
+            .iter()
+            .find(|edge| edge.source == "ui" && edge.target == "infra")
+            .expect("layer pair");
+        assert_eq!(pair.edges, 1);
+        assert_eq!(pair.violations, 1);
+        assert_eq!(report.unassigned, vec!["loose.ts".to_string()]);
+        assert_eq!(report.unassigned_total, 1);
     }
 
     #[test]

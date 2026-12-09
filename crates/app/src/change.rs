@@ -17,7 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use codecursor_architecture::Violation;
-use serde::Serialize;
+use codecursor_storage::types::CoChange;
+use serde::{Deserialize, Serialize};
 
 use crate::coverage::CoverageReport;
 use crate::{AppError, AppService, Result};
@@ -27,7 +28,7 @@ pub const MAX_CHANGED_FILES: usize = 50;
 /// Candidate tests listed per request.
 pub const MAX_TESTS: usize = 100;
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ChangedFile {
     pub path: String,
     pub change_type: String,
@@ -36,7 +37,7 @@ pub struct ChangedFile {
     pub total: usize,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AffectedFile {
     pub path: String,
     pub depth: u32,
@@ -44,7 +45,7 @@ pub struct AffectedFile {
     pub via: String,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RiskFactor {
     pub id: String,
     pub label: String,
@@ -52,7 +53,7 @@ pub struct RiskFactor {
     pub detail: String,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CandidateTest {
     pub path: String,
     /// `PARSED` or `INFERRED`; never a claim that the test will fail.
@@ -60,7 +61,7 @@ pub struct CandidateTest {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CoverageSummary {
     pub format: String,
     pub files: usize,
@@ -69,9 +70,15 @@ pub struct CoverageSummary {
     pub rate: f64,
     /// Missed lines inside the changed files.
     pub changed_missed: u32,
+    /// Files mapped onto an indexed path.
+    pub remapped: usize,
+    /// Report paths with no indexed match.
+    pub unmatched: Vec<String>,
+    /// Report paths matching several indexed files; never assigned.
+    pub ambiguous: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ChangeRadarView {
     pub repository: String,
     /// `working_tree`, `staged` or `range`.
@@ -369,6 +376,9 @@ impl AppService {
                 lines_hit: report.lines_hit,
                 rate: report.rate(),
                 changed_missed,
+                remapped: report.remapped,
+                unmatched: report.unmatched.clone(),
+                ambiguous: report.ambiguous.clone(),
             }
         });
         if coverage.is_none() {
@@ -470,6 +480,210 @@ impl AppService {
             limitations,
         })
     }
+}
+
+/// One contributor's share of a file's commits.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ContributorShare {
+    pub author: String,
+    pub commits: u32,
+    pub share: f64,
+}
+
+/// Churn and contributors of one changed path.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PathHistory {
+    pub path: String,
+    pub commits: u32,
+    pub insertions: u32,
+    pub deletions: u32,
+    pub last_committed_at: Option<String>,
+    pub contributors: Vec<ContributorShare>,
+}
+
+/// Historical evidence for a change, read from the stored Git snapshot.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ChangeHistoryView {
+    pub paths: Vec<PathHistory>,
+    pub commits: Vec<crate::CommitRecord>,
+    pub co_changes: Vec<CoChange>,
+    pub limitations: Vec<String>,
+}
+
+impl AppService {
+    /// Git history evidence for the paths of a change: churn per path,
+    /// contributors from the ownership analysis, recent commits and co-change
+    /// pairs. All of it is historical correlation, not proof of dependency.
+    pub fn change_history(
+        &self,
+        repository_id: i64,
+        paths: &[String],
+        limit: usize,
+    ) -> Result<ChangeHistoryView> {
+        self.database()
+            .repository(repository_id)?
+            .ok_or_else(|| AppError::RepositoryNotFound(repository_id.to_string()))?;
+        let stats = self.database().path_commit_stats(repository_id, paths)?;
+        let commits =
+            self.database()
+                .commits_for_paths(repository_id, paths, limit.clamp(1, 100))?;
+        let ownership = self.ownership(repository_id, 500).ok();
+        let paths_view: Vec<PathHistory> = stats
+            .into_iter()
+            .map(|stat| {
+                let contributors = ownership
+                    .as_ref()
+                    .and_then(|view| view.files.iter().find(|file| file.path == stat.path))
+                    .map(|file| {
+                        file.authors
+                            .iter()
+                            .map(|share| ContributorShare {
+                                author: share.author.clone(),
+                                commits: share.commits,
+                                share: share.share,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                PathHistory {
+                    path: stat.path,
+                    commits: stat.commits,
+                    insertions: stat.insertions,
+                    deletions: stat.deletions,
+                    last_committed_at: stat.last_committed_at,
+                    contributors,
+                }
+            })
+            .collect();
+        let wanted: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
+        let co_changes = self
+            .database()
+            .co_changes(repository_id, 500)?
+            .into_iter()
+            .filter(|pair| {
+                wanted.contains(pair.left.as_str()) || wanted.contains(pair.right.as_str())
+            })
+            .collect();
+        Ok(ChangeHistoryView {
+            paths: paths_view,
+            commits,
+            co_changes,
+            limitations: vec![
+                "History is read from the stored Git snapshot; commits after the last index are not included."
+                    .to_string(),
+                "Contributors are the commit authors of the indexed history."
+                    .to_string(),
+                "Co-change is a historical correlation, not a dependency.".to_string(),
+            ],
+        })
+    }
+}
+
+/// Renders a change report as Markdown. Formatting only: every value comes
+/// from the analysed view, nothing is recomputed.
+pub fn change_report_markdown(view: &ChangeRadarView) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "# Change Radar - {} impact\n\n",
+        view.classification
+    ));
+    out.push_str(&format!("Repository: `{}`\n\n", view.repository));
+    out.push_str(&format!("- Scope: `{}`\n", view.scope));
+    if let Some(base) = &view.base {
+        out.push_str(&format!("- Base: `{base}`\n"));
+    }
+    if let Some(target) = &view.target {
+        out.push_str(&format!("- Target: `{target}`\n"));
+    }
+    out.push_str(&format!(
+        "- Changed files: {}\n- Direct dependents: {}\n- Indirect dependents: {}\n- Affected files: {}\n- Cycles on path: {}\n- Max depth: {}\n\n",
+        view.changed.len(),
+        view.direct,
+        view.indirect,
+        view.affected_total,
+        view.cycles,
+        view.max_depth
+    ));
+
+    out.push_str("## Contributing factors\n\n| Factor | Value | Detail |\n| --- | --- | --- |\n");
+    for factor in &view.factors {
+        out.push_str(&format!(
+            "| {} | {} | {} |\n",
+            factor.label, factor.value, factor.detail
+        ));
+    }
+
+    out.push_str(
+        "\n## Changed files\n\n| Change | Path | Indexed | Direct | Total |\n| --- | --- | --- | --- | --- |\n",
+    );
+    for entry in &view.changed {
+        out.push_str(&format!(
+            "| {} | `{}` | {} | {} | {} |\n",
+            entry.change_type,
+            entry.path,
+            if entry.indexed { "yes" } else { "no" },
+            entry.direct,
+            entry.total
+        ));
+    }
+
+    out.push_str("\n## Affected files\n\n");
+    if view.affected.is_empty() {
+        out.push_str("None.\n");
+    } else {
+        for entry in view.affected.iter().take(100) {
+            out.push_str(&format!(
+                "- depth {}: `{}` (via `{}`)\n",
+                entry.depth, entry.path, entry.via
+            ));
+        }
+    }
+
+    out.push_str("\n## Architecture violations\n\n");
+    if view.violations.is_empty() {
+        out.push_str("None.\n");
+    } else {
+        for violation in view.violations.iter().take(50) {
+            out.push_str(&format!(
+                "- [{}] {}: {}\n  - path: `{}`\n",
+                violation.severity,
+                violation.rule_id,
+                violation.message,
+                violation.path.join(" -> ")
+            ));
+        }
+    }
+
+    out.push_str("\n## Candidate tests\n\n");
+    if view.tests.is_empty() {
+        out.push_str("None.\n");
+    } else {
+        for test in view.tests.iter().take(50) {
+            out.push_str(&format!(
+                "- [{}] `{}` - {}\n",
+                test.confidence, test.path, test.reason
+            ));
+        }
+    }
+
+    if let Some(coverage) = &view.coverage {
+        out.push_str(&format!(
+            "\n## Coverage\n\n- Format: {}\n- Lines: {}/{}\n- Remapped files: {}\n- Uncovered changed lines: {}\n- Ambiguous paths: {}\n- Unmatched paths: {}\n",
+            coverage.format,
+            coverage.lines_hit,
+            coverage.lines_total,
+            coverage.remapped,
+            coverage.changed_missed,
+            coverage.ambiguous.len(),
+            coverage.unmatched.len()
+        ));
+    }
+
+    out.push_str("\n## Limitations\n\n");
+    for item in &view.limitations {
+        out.push_str(&format!("- {item}\n"));
+    }
+    out
 }
 
 #[cfg(test)]

@@ -4,12 +4,14 @@
 //! never executes anything. Paths are kept as the report wrote them until
 //! [`CoverageReport::remap`] matches them onto indexed repository paths.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use codecursor_storage::types::{NewCoverageFile, NewCoverageImport};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
-use crate::{AppError, AppService, Result};
+use crate::{AppError, AppService, CoverageFileRecord, CoverageImport, Result};
 
 /// Entries accepted from one report before it is rejected as unbounded.
 pub const MAX_COVERAGE_ENTRIES: usize = 2_000_000;
@@ -59,7 +61,10 @@ impl CoverageFormat {
 /// Line coverage of one file.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct FileCoverage {
+    /// Indexed (or original) identity.
     pub path: String,
+    /// Paths as written in the report(s) merged into this record.
+    pub report_paths: Vec<String>,
     pub lines_total: u32,
     pub lines_hit: u32,
     pub hit_lines: Vec<u32>,
@@ -73,6 +78,13 @@ pub struct CoverageReport {
     pub files: Vec<FileCoverage>,
     pub lines_total: u32,
     pub lines_hit: u32,
+    /// Files whose report path was mapped onto an indexed path.
+    pub remapped: usize,
+    /// Report paths with no indexed match; kept unchanged.
+    pub unmatched: Vec<String>,
+    /// Report paths matching several indexed files; kept unchanged, never
+    /// assigned to an arbitrary candidate.
+    pub ambiguous: Vec<String>,
 }
 
 impl CoverageReport {
@@ -89,21 +101,49 @@ impl CoverageReport {
         self.files.iter().find(|file| file.path == path)
     }
 
-    /// Rewrites report paths onto indexed repository paths by longest suffix
-    /// match (absolute CI paths become repository-relative), merging records
-    /// that end up on the same file. Unmatched paths are kept as they came.
+    /// Rewrites report paths onto indexed repository paths by suffix match
+    /// (absolute CI paths become repository-relative), merging records that
+    /// end up on the same file. An exact path always wins; when several
+    /// indexed files match a path equally well it is reported as ambiguous and
+    /// left unchanged instead of being assigned to an arbitrary candidate.
     pub fn remap(&mut self, known: &[String]) {
         let mut merged: BTreeMap<String, BTreeMap<u32, u64>> = BTreeMap::new();
+        let mut origins: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut remapped = 0usize;
+        let mut unmatched = Vec::new();
+        let mut ambiguous = Vec::new();
         for file in &self.files {
             let normalized = file.path.replace('\\', "/");
-            let resolved = known
-                .iter()
-                .filter(|candidate| {
-                    normalized == **candidate || normalized.ends_with(&format!("/{candidate}"))
-                })
-                .max_by_key(|candidate| candidate.len())
-                .cloned()
-                .unwrap_or_else(|| normalized.clone());
+            let resolved = if known.contains(&normalized) {
+                remapped += 1;
+                normalized
+            } else {
+                let mut matches: Vec<&String> = known
+                    .iter()
+                    .filter(|candidate| normalized.ends_with(&format!("/{candidate}")))
+                    .collect();
+                matches.sort();
+                matches.dedup();
+                match matches.len() {
+                    0 => {
+                        unmatched.push(normalized.clone());
+                        normalized
+                    }
+                    1 => {
+                        remapped += 1;
+                        matches[0].clone()
+                    }
+                    _ => {
+                        ambiguous.push(normalized.clone());
+                        normalized
+                    }
+                }
+            };
+            let origins = origins.entry(resolved.clone()).or_default();
+            origins.insert(file.path.clone());
+            for path in &file.report_paths {
+                origins.insert(path.clone());
+            }
             let entry = merged.entry(resolved).or_default();
             for line in &file.hit_lines {
                 entry.insert(*line, 1);
@@ -112,7 +152,16 @@ impl CoverageReport {
                 entry.entry(*line).or_insert(0);
             }
         }
-        *self = build_report(&self.format, merged);
+        let mut report = build_report(&self.format, merged);
+        for file in &mut report.files {
+            if let Some(paths) = origins.get(&file.path) {
+                file.report_paths = paths.iter().cloned().collect();
+            }
+        }
+        report.remapped = remapped;
+        report.unmatched = unmatched;
+        report.ambiguous = ambiguous;
+        *self = report;
     }
 }
 
@@ -137,7 +186,8 @@ fn build_report(format: &str, records: BTreeMap<String, BTreeMap<u32, u64>>) -> 
         lines_total += lines.len() as u32;
         lines_hit += hit_lines.len() as u32;
         files.push(FileCoverage {
-            path,
+            path: path.clone(),
+            report_paths: vec![path],
             lines_total: lines.len() as u32,
             lines_hit: hit_lines.len() as u32,
             hit_lines,
@@ -149,6 +199,9 @@ fn build_report(format: &str, records: BTreeMap<String, BTreeMap<u32, u64>>) -> 
         files,
         lines_total,
         lines_hit,
+        remapped: 0,
+        unmatched: Vec::new(),
+        ambiguous: Vec::new(),
     }
 }
 
@@ -496,23 +549,63 @@ pub fn parse_cobertura(text: &str) -> Result<CoverageReport, CoverageError> {
     Ok(build_report("cobertura", records))
 }
 
+/// A stored coverage import with its file records and remapping diagnostics.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct CoverageImportView {
+    pub import: CoverageImport,
+    pub files: Vec<CoverageFileRecord>,
+    pub diagnostics: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct FileCoverageDelta {
+    pub path: String,
+    pub base_hit: u32,
+    pub head_hit: u32,
+    pub base_total: u32,
+    pub head_total: u32,
+    pub gained: u32,
+    pub lost: u32,
+}
+
+/// Two stored imports compared line by line.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct CoverageComparison {
+    pub base: CoverageImport,
+    pub head: CoverageImport,
+    pub lines_gained: u32,
+    pub lines_lost: u32,
+    pub unchanged: u32,
+    pub files: Vec<FileCoverageDelta>,
+    pub new_files: Vec<String>,
+    pub removed_files: Vec<String>,
+}
+
+fn fingerprint(text: &str) -> String {
+    format!("{:x}", Sha256::digest(text.as_bytes()))
+}
+
+fn read_coverage_file(path: &Path) -> Result<String> {
+    let metadata = std::fs::metadata(path)?;
+    if metadata.len() > MAX_COVERAGE_BYTES {
+        return Err(AppError::Invalid(CoverageError::TooLarge.to_string()));
+    }
+    Ok(std::fs::read_to_string(path)?)
+}
+
 impl AppService {
-    /// Reads, validates and remaps a coverage report onto the indexed paths.
-    ///
-    /// The file is capped at [`MAX_COVERAGE_BYTES`]; a report that cannot be
-    /// parsed is rejected with the line or XML reason, never partially used.
-    pub fn import_coverage(&self, repository_id: i64, path: &Path) -> Result<CoverageReport> {
-        let metadata = std::fs::metadata(path)?;
-        if metadata.len() > MAX_COVERAGE_BYTES {
-            return Err(AppError::Invalid(CoverageError::TooLarge.to_string()));
-        }
-        let text = std::fs::read_to_string(path)?;
-        let label = path.to_string_lossy().to_string();
-        let format = CoverageFormat::detect(&label, &text)
+    /// Parses a report and remaps its paths onto the indexed paths.
+    fn parse_coverage_text(
+        &self,
+        repository_id: i64,
+        label: &str,
+        text: &str,
+    ) -> Result<CoverageReport> {
+        let format = CoverageFormat::detect(label, text)
             .ok_or_else(|| AppError::Invalid(CoverageError::Unsupported.to_string()))?;
         let mut report = match format {
-            CoverageFormat::Lcov => parse_lcov(&text),
-            CoverageFormat::Cobertura => parse_cobertura(&text),
+            CoverageFormat::Lcov => parse_lcov(text),
+            CoverageFormat::Cobertura => parse_cobertura(text),
         }
         .map_err(|error| AppError::Invalid(error.to_string()))?;
         let known: Vec<String> = self
@@ -523,6 +616,218 @@ impl AppService {
             .collect();
         report.remap(&known);
         Ok(report)
+    }
+
+    /// Reads, validates and remaps a coverage report onto the indexed paths.
+    ///
+    /// The file is capped at [`MAX_COVERAGE_BYTES`]; a report that cannot be
+    /// parsed is rejected with the line or XML reason, never partially used.
+    pub fn import_coverage(&self, repository_id: i64, path: &Path) -> Result<CoverageReport> {
+        let text = read_coverage_file(path)?;
+        self.parse_coverage_text(repository_id, &path.to_string_lossy(), &text)
+    }
+
+    /// Imports a report and persists it with its file and line records,
+    /// associated with the repository and its current Git revision when one is
+    /// available. Reports from different runs are never merged.
+    pub fn store_coverage(&self, repository_id: i64, path: &Path) -> Result<CoverageImportView> {
+        let text = read_coverage_file(path)?;
+        let report = self.parse_coverage_text(repository_id, &path.to_string_lossy(), &text)?;
+        let revision = self
+            .database()
+            .repository(repository_id)?
+            .and_then(|repository| {
+                codecursor_gitintel::resolve_revision(
+                    std::path::Path::new(&repository.root),
+                    "HEAD",
+                )
+                .ok()
+            });
+        let ambiguous: BTreeSet<&str> = report.ambiguous.iter().map(String::as_str).collect();
+        let unmatched: BTreeSet<&str> = report.unmatched.iter().map(String::as_str).collect();
+        let files: Vec<NewCoverageFile> = report
+            .files
+            .iter()
+            .map(|file| {
+                let status = if ambiguous.contains(file.path.as_str()) {
+                    "ambiguous"
+                } else if unmatched.contains(file.path.as_str()) {
+                    "unmatched"
+                } else {
+                    "mapped"
+                };
+                let mut lines: Vec<(u32, u64)> =
+                    file.hit_lines.iter().map(|line| (*line, 1)).collect();
+                lines.extend(file.missed_lines.iter().map(|line| (*line, 0)));
+                lines.sort();
+                NewCoverageFile {
+                    path: file.path.clone(),
+                    report_path: file.report_paths.join(", "),
+                    remap_status: status.to_string(),
+                    lines_total: file.lines_total,
+                    lines_hit: file.lines_hit,
+                    lines,
+                }
+            })
+            .collect();
+        let diagnostics: Vec<String> = report
+            .ambiguous
+            .iter()
+            .map(|path| format!("ambiguous: {path}"))
+            .chain(
+                report
+                    .unmatched
+                    .iter()
+                    .map(|path| format!("unmatched: {path}")),
+            )
+            .collect();
+        let input = NewCoverageImport {
+            format: report.format.clone(),
+            fingerprint: fingerprint(&text),
+            revision,
+            source_path: path.to_string_lossy().to_string(),
+            file_count: report.files.len() as u32,
+            lines_total: report.lines_total,
+            lines_hit: report.lines_hit,
+            diagnostics_json: serde_json::to_string(&diagnostics)
+                .unwrap_or_else(|_| "[]".to_string()),
+            files,
+        };
+        let id = self
+            .database()
+            .store_coverage_import(repository_id, &input)?;
+        let import = self.database().coverage_import(id)?.ok_or_else(|| {
+            AppError::Invalid("the stored coverage import disappeared".to_string())
+        })?;
+        let files = self.database().coverage_files(id)?;
+        Ok(CoverageImportView {
+            import,
+            files,
+            diagnostics,
+        })
+    }
+
+    /// Stored coverage imports of a repository, newest first.
+    pub fn coverage_imports(&self, repository_id: i64) -> Result<Vec<CoverageImport>> {
+        Ok(self.database().coverage_imports(repository_id, 100)?)
+    }
+
+    /// The newest stored import, if any.
+    pub fn latest_coverage(&self, repository_id: i64) -> Result<Option<CoverageImport>> {
+        Ok(self
+            .database()
+            .coverage_imports(repository_id, 1)?
+            .into_iter()
+            .next())
+    }
+
+    /// Compares two stored imports of the same repository line by line.
+    pub fn compare_coverage(
+        &self,
+        repository_id: i64,
+        base_id: i64,
+        head_id: i64,
+    ) -> Result<CoverageComparison> {
+        let base = self
+            .database()
+            .coverage_import(base_id)?
+            .ok_or_else(|| AppError::Invalid(format!("no coverage import {base_id}")))?;
+        let head = self
+            .database()
+            .coverage_import(head_id)?
+            .ok_or_else(|| AppError::Invalid(format!("no coverage import {head_id}")))?;
+        if base.repository_id != repository_id || head.repository_id != repository_id {
+            return Err(AppError::Invalid(
+                "both coverage imports must belong to this repository".to_string(),
+            ));
+        }
+        let base_files = self.database().coverage_files(base_id)?;
+        let head_files = self.database().coverage_files(head_id)?;
+        let mut base_hit: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
+        for record in self.database().coverage_lines(base_id, 2_000_000)? {
+            if record.hits > 0 {
+                base_hit
+                    .entry(record.file_path)
+                    .or_default()
+                    .insert(record.line);
+            }
+        }
+        let mut head_hit: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
+        for record in self.database().coverage_lines(head_id, 2_000_000)? {
+            if record.hits > 0 {
+                head_hit
+                    .entry(record.file_path)
+                    .or_default()
+                    .insert(record.line);
+            }
+        }
+        let base_totals: BTreeMap<&str, u32> = base_files
+            .iter()
+            .map(|file| (file.path.as_str(), file.lines_total))
+            .collect();
+        let head_totals: BTreeMap<&str, u32> = head_files
+            .iter()
+            .map(|file| (file.path.as_str(), file.lines_total))
+            .collect();
+        let mut paths: BTreeSet<&str> = BTreeSet::new();
+        paths.extend(base_totals.keys().copied());
+        paths.extend(head_totals.keys().copied());
+        paths.extend(base_hit.keys().map(String::as_str));
+        paths.extend(head_hit.keys().map(String::as_str));
+        let empty: BTreeSet<u32> = BTreeSet::new();
+        let mut files = Vec::new();
+        let mut lines_gained = 0u32;
+        let mut lines_lost = 0u32;
+        let mut unchanged = 0u32;
+        for path in paths {
+            let before = base_hit.get(path).unwrap_or(&empty);
+            let after = head_hit.get(path).unwrap_or(&empty);
+            let gained = after.difference(before).count() as u32;
+            let lost = before.difference(after).count() as u32;
+            lines_gained += gained;
+            lines_lost += lost;
+            if gained == 0 && lost == 0 {
+                unchanged += 1;
+            }
+            if gained > 0 || lost > 0 {
+                files.push(FileCoverageDelta {
+                    path: path.to_string(),
+                    base_hit: before.len() as u32,
+                    head_hit: after.len() as u32,
+                    base_total: base_totals.get(path).copied().unwrap_or(0),
+                    head_total: head_totals.get(path).copied().unwrap_or(0),
+                    gained,
+                    lost,
+                });
+            }
+        }
+        files.sort_by(|left, right| {
+            right
+                .lost
+                .cmp(&left.lost)
+                .then_with(|| right.gained.cmp(&left.gained))
+                .then_with(|| left.path.cmp(&right.path))
+        });
+        let new_files: Vec<String> = head_totals
+            .keys()
+            .filter(|path| !base_totals.contains_key(*path))
+            .map(|path| path.to_string())
+            .collect();
+        let removed_files: Vec<String> = base_totals
+            .keys()
+            .filter(|path| !head_totals.contains_key(*path))
+            .map(|path| path.to_string())
+            .collect();
+        Ok(CoverageComparison {
+            base,
+            head,
+            lines_gained,
+            lines_lost,
+            unchanged,
+            files,
+            new_files,
+            removed_files,
+        })
     }
 }
 
@@ -601,6 +906,22 @@ mod tests {
         let a = report.file("src/a.ts").expect("a");
         assert_eq!(a.hit_lines, vec![1]);
         assert_eq!(a.missed_lines, vec![2]);
+        assert_eq!(report.remapped, 2);
+        assert!(report.unmatched.is_empty());
+        assert!(report.ambiguous.is_empty());
+    }
+
+    #[test]
+    fn ambiguous_paths_are_reported_not_assigned() {
+        let mut report = parse_lcov("SF:C:/ci/app/a.ts\nDA:1,1\nend_of_record\n").expect("lcov");
+        report.remap(&["app/a.ts".to_string(), "ci/app/a.ts".to_string()]);
+        assert_eq!(report.files.len(), 1);
+        assert_eq!(
+            report.files[0].path, "C:/ci/app/a.ts",
+            "an ambiguous path is kept unchanged, never assigned to an arbitrary file"
+        );
+        assert_eq!(report.ambiguous, vec!["C:/ci/app/a.ts".to_string()]);
+        assert_eq!(report.remapped, 0);
     }
 
     #[test]

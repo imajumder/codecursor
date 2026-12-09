@@ -7,6 +7,13 @@ export type ViewId =
   | "explorer"
   | "search"
   | "impact"
+  | "change"
+  | "incident"
+  | "tests"
+  | "investigations"
+  | "flow"
+  | "drift"
+  | "archaeology"
   | "history"
   | "git"
   | "quality"
@@ -16,6 +23,13 @@ export type ViewId =
   | "settings";
 
 export type Theme = "dark" | "light";
+
+/** A question handed to the assistant by another screen, with its module. */
+export interface AssistantPrompt {
+  question: string;
+  kind: string | null;
+  subject: string | null;
+}
 
 const THEME_KEY = "codecursor.theme";
 const SIDEBAR_KEY = "codecursor.sidebar.collapsed";
@@ -31,6 +45,13 @@ const VIEW_IDS: ViewId[] = [
   "rules",
   "quality",
   "impact",
+  "change",
+  "incident",
+  "tests",
+  "investigations",
+  "flow",
+  "drift",
+  "archaeology",
   "history",
   "ownership",
   "explorer",
@@ -95,6 +116,8 @@ interface AppState {
   repositoryId: number | null;
   view: ViewId;
   selectedFile: string | null;
+  /// 1-based line to reveal in the source viewer, when the evidence names one.
+  selectedLine: number | null;
   depth: number;
   theme: Theme;
   sidebarCollapsed: boolean;
@@ -103,9 +126,11 @@ interface AppState {
   autoRefreshSeconds: number;
   explorerLanguage: string | null;
   explorerParseStatus: string | null;
+  /// A question handed to the assistant by another screen, consumed on open.
+  assistantPrompt: AssistantPrompt | null;
   setRepository: (repositoryId: number | null) => void;
   setView: (view: ViewId) => void;
-  selectFile: (path: string | null) => void;
+  selectFile: (path: string | null, line?: number | null) => void;
   setDepth: (depth: number) => void;
   setTheme: (theme: Theme) => void;
   toggleTheme: () => void;
@@ -115,12 +140,15 @@ interface AppState {
   setAutoRefreshSeconds: (seconds: number) => void;
   setExplorerLanguage: (language: string | null) => void;
   setExplorerParseStatus: (status: string | null) => void;
+  askAssistant: (question: string, kind?: string | null, subject?: string | null) => void;
+  clearAssistantPrompt: () => void;
 }
 
 export const useApp = create<AppState>((set, get) => ({
   repositoryId: initialRepository(),
   view: initialView(),
   selectedFile: null,
+  selectedLine: null,
   depth: 3,
   theme: startTheme,
   sidebarCollapsed: readStorage(SIDEBAR_KEY) === "1",
@@ -129,6 +157,7 @@ export const useApp = create<AppState>((set, get) => ({
   autoRefreshSeconds: Number(readStorage(AUTO_REFRESH_SECONDS_KEY) ?? "15") || 15,
   explorerLanguage: null,
   explorerParseStatus: null,
+  assistantPrompt: null,
   setRepository: (repositoryId) => {
     if (repositoryId === null) {
       writeStorage(REPOSITORY_KEY, "");
@@ -141,7 +170,7 @@ export const useApp = create<AppState>((set, get) => ({
     writeStorage(VIEW_KEY, view);
     set({ view });
   },
-  selectFile: (path) => set({ selectedFile: path }),
+  selectFile: (path, line = null) => set({ selectedFile: path, selectedLine: line }),
   setDepth: (depth) => set({ depth }),
   setTheme: (theme) => {
     applyTheme(theme);
@@ -173,4 +202,9 @@ export const useApp = create<AppState>((set, get) => ({
   },
   setExplorerLanguage: (explorerLanguage) => set({ explorerLanguage }),
   setExplorerParseStatus: (explorerParseStatus) => set({ explorerParseStatus }),
+  askAssistant: (question, kind = null, subject = null) => {
+    get().setView("assistant");
+    set({ assistantPrompt: { question, kind, subject } });
+  },
+  clearAssistantPrompt: () => set({ assistantPrompt: null }),
 }));

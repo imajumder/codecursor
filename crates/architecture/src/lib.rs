@@ -19,6 +19,6 @@ pub use evaluate::{
     cycle_groups, evaluate, ComplianceReport, GraphInput, SeverityCounts, Violation,
 };
 pub use policy::{
-    parse_policy, validate, Diagnostic, Layer, Policy, PolicyDocument, Rule, RuleKind, Severity,
-    POLICY_VERSION,
+    parse_policy, serialize_policy, validate, Diagnostic, Layer, Policy, PolicyDocument, Rule,
+    RuleKind, Severity, POLICY_VERSION,
 };

@@ -68,11 +68,14 @@ impl Attempt {
     }
 }
 
-/// Every file path known to the index, plus their parent directories.
+/// Every file path known to the index, plus their parent directories and the
+/// workspace crates that Rust imports may name directly.
 #[derive(Debug, Clone, Default)]
 pub struct ModuleIndex {
     files: BTreeSet<String>,
     directories: BTreeSet<String>,
+    /// Underscore crate identifier -> source root (the directory of lib.rs).
+    workspace_crates: BTreeMap<String, String>,
 }
 
 impl ModuleIndex {
@@ -92,7 +95,19 @@ impl ModuleIndex {
         Self {
             files: set,
             directories,
+            workspace_crates: BTreeMap::new(),
         }
+    }
+
+    /// Registers workspace crate identifiers and their source root directory.
+    pub fn with_workspace_crates(mut self, crates: BTreeMap<String, String>) -> Self {
+        self.workspace_crates = crates;
+        self
+    }
+
+    /// Source root of a workspace crate, by its underscore identifier.
+    pub fn workspace_crate(&self, name: &str) -> Option<&String> {
+        self.workspace_crates.get(name)
     }
 
     pub fn has_file(&self, candidate: &str) -> bool {
@@ -225,7 +240,21 @@ pub struct ResolutionStats {
 
 /// Resolve every import of every analyzed module.
 pub fn resolve_repository(files: &[String], modules: &[SourceModule<'_>]) -> ResolutionReport {
-    let index = ModuleIndex::build(files.iter().cloned());
+    resolve_repository_with_crates(files, modules, &BTreeMap::new())
+}
+
+/// Resolve every import, knowing the workspace crates that Rust code may name.
+///
+/// `workspace_crates` maps underscore crate identifiers to their source root,
+/// so `use codecursor_core::model::X` resolves inside the workspace instead of
+/// being classified as an external package.
+pub fn resolve_repository_with_crates(
+    files: &[String],
+    modules: &[SourceModule<'_>],
+    workspace_crates: &BTreeMap<String, String>,
+) -> ResolutionReport {
+    let index =
+        ModuleIndex::build(files.iter().cloned()).with_workspace_crates(workspace_crates.clone());
     let symbols = SymbolTable::from_modules(modules);
     let mut imports: Vec<ResolvedImport> = Vec::new();
 
