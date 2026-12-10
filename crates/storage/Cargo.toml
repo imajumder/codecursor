@@ -7,6 +7,7 @@ description = "SQLite persistence for CodeCursor on the Windows system SQLite"
 
 [dependencies]
 codecursor-sqlite = { workspace = true }
+codecursor-runtime = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

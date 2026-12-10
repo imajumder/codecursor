@@ -218,13 +218,37 @@ const SECTIONS: DocSection[] = [
     links: [{ label: "Test Intelligence view", path: "ui/src/views/TestIntelligence.tsx" }],
   },
   {
+    id: "runtime",
+    group: "guide",
+    title: "Runtime Intelligence",
+    body: "Runtime evidence lives in a separate database from the repository index. OTLP traces are imported from a file or the optional loopback receiver, then normalized and validated in Rust (64-bit timestamps are never routed through floating point). Static, observed and inferred evidence stay separate: the Execution Graph draws static relationships solid, observed ones dashed and service-level inferences dotted. Source correlation maps spans to indexed files and symbols only when the evidence is unambiguous, and a revision mismatch downgrades the result. Performance statistics use nearest-rank percentiles with the sample count shown, and exclusive durations subtract the union of child spans.",
+    links: [
+      { label: "Runtime domain", path: "crates/runtime/src/lib.rs" },
+      { label: "OTLP integration notes", path: "docs/v0.8.0/OTEL_INTEGRATION.md" },
+    ],
+  },
+  {
+    id: "runtime-screens",
+    group: "screens",
+    title: "Runtime screens",
+    body: "Runtime Overview summarizes imported datasets, observed services, mapped and unmapped spans, error spans, storage and the local receiver. Trace Explorer lists filtered traces, draws a waterfall and inspects each span. Execution Graph compares static and observed relationships. Performance aggregates latency and errors per operation. Behaviour Changes compares two datasets with evidence-based classifications. Datasets manages imports (rename, compare, delete).",
+    links: [
+      { label: "Trace Explorer", path: "ui/src/views/TraceExplorer.tsx" },
+      { label: "Execution Graph", path: "ui/src/views/ExecutionGraph.tsx" },
+      { label: "Performance", path: "ui/src/views/Performance.tsx" },
+      { label: "Behaviour Changes", path: "ui/src/views/BehaviourChanges.tsx" },
+      { label: "Runtime Overview", path: "ui/src/views/RuntimeOverview.tsx" },
+      { label: "Datasets", path: "ui/src/views/RuntimeDatasets.tsx" },
+    ],
+  },
+  {
     id: "limitations",
     group: "reference",
     title: "Known limitations",
     bullets: [
       "Parsing is structural: import, export, symbol and call shapes are recognised by language-specific tokenisers, not by a full compiler front end. Ambiguous constructs produce diagnostics instead of guesses.",
       "Unresolved imports are stored as unresolved with provenance instead of being dropped or invented.",
-      "CodeCursor talks to model providers over plain HTTP only. Local runtimes on 127.0.0.1 work; hosted HTTPS endpoints are rejected with an explicit TLS-not-supported error.",
+      "CodeCursor reaches model providers over HTTP or HTTPS: local runtimes on 127.0.0.1 use plain HTTP, hosted endpoints use rustls with the Mozilla root store. Certificates are always validated and there is no insecure mode.",
       "Storage uses the SQLite library shipped with Windows (winsqlite3), including FTS5.",
       "There is no native file system watcher: `codecursor index --watch` and the desktop Auto-refresh toggle poll the repository, and unchanged files are served from the parse cache.",
       "Git history is read by running the git executable with a fixed argument list; the working tree is never modified. Building the time-lapse adds detached worktrees under the system temp folder and removes them again, so the repository keeps its branches and its working tree.",

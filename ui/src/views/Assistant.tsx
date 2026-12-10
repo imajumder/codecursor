@@ -197,6 +197,16 @@ function TurnCard({ turn, onRetry }: { turn: Turn; onRetry: () => void }) {
   const { t } = useI18n();
   const selectFile = useApp((state) => state.selectFile);
   const setView = useApp((state) => state.setView);
+  const openRuntime = useApp((state) => state.openRuntime);
+
+  const runtimeContext =
+    turn.context?.subject &&
+    turn.context.kind &&
+    ["runtime_trace", "runtime_span", "runtime_performance", "runtime_graph"].includes(
+      turn.context.kind,
+    )
+      ? turn.context
+      : null;
 
   return (
     <article id={"turn-" + turn.id} className="flex scroll-mt-4 flex-col gap-2">
@@ -311,6 +321,27 @@ function TurnCard({ turn, onRetry }: { turn: Turn; onRetry: () => void }) {
                     ) : null}
                   </div>
                 </div>
+              ) : null}
+              {runtimeContext ? (
+                <button
+                  type="button"
+                  className="btn mt-3 h-6 px-2 text-[10px]"
+                  onClick={() => {
+                    const [first, second] = (runtimeContext.subject ?? "").split(":");
+                    const datasetId = Number(first);
+                    if (!Number.isFinite(datasetId) || datasetId <= 0) return;
+                    openRuntime({
+                      datasetId,
+                      traceId:
+                        runtimeContext.kind === "runtime_trace" ||
+                        runtimeContext.kind === "runtime_span"
+                          ? second ?? null
+                          : null,
+                    });
+                  }}
+                >
+                  {t("assistant.openRuntime")}
+                </button>
               ) : null}
             </>
           ) : turn.error ? null : (

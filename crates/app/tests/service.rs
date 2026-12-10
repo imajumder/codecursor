@@ -1058,6 +1058,261 @@ severity = "error"
 }
 
 #[test]
+fn coverage_comparisons_report_gained_and_lost_lines() {
+    let (temp, service, repository_id) = indexed();
+    let first = temp.path().join("first.lcov");
+    std::fs::write(
+        &first,
+        "SF:src/a.ts\nDA:1,1\nDA:2,0\nDA:3,1\nend_of_record\n",
+    )
+    .expect("report");
+    let second = temp.path().join("second.lcov");
+    std::fs::write(
+        &second,
+        "SF:src/a.ts\nDA:1,1\nDA:2,1\nDA:3,0\nend_of_record\n",
+    )
+    .expect("report");
+
+    let base = service
+        .store_coverage(repository_id, &first)
+        .expect("stored base");
+    let head = service
+        .store_coverage(repository_id, &second)
+        .expect("stored head");
+    assert!(
+        base.import.revision.is_some(),
+        "a git revision was recorded"
+    );
+
+    let comparison = service
+        .compare_coverage(repository_id, base.import.id, head.import.id)
+        .expect("compared");
+    assert_eq!(comparison.lines_gained, 1, "line 2 became covered");
+    assert_eq!(comparison.lines_lost, 1, "line 3 became uncovered");
+    assert_eq!(comparison.files.len(), 1);
+    assert_eq!(comparison.files[0].path, "src/a.ts");
+    assert_eq!(comparison.files[0].gained, 1);
+    assert_eq!(comparison.files[0].lost, 1);
+
+    // Imports are repository-scoped.
+    std::fs::create_dir_all(temp.path().join("other")).expect("directory");
+    let other = service
+        .add_repository(temp.path().join("other"))
+        .expect("other repository");
+    assert!(
+        service
+            .compare_coverage(other.id, base.import.id, head.import.id)
+            .is_err(),
+        "imports of another repository are rejected"
+    );
+}
+
+#[test]
+fn the_service_owns_a_runtime_store() {
+    let (_temp, service, repository_id) = indexed();
+    let dataset = codecursor_runtime::RuntimeDataset {
+        repository_id,
+        name: "manual".to_string(),
+        import_source: "file".to_string(),
+        format: "otlp-json".to_string(),
+        fingerprint: "fp".to_string(),
+        status: "complete".to_string(),
+        ..Default::default()
+    };
+    let id = service
+        .runtime()
+        .insert_dataset(&dataset, &[], &[], &[])
+        .expect("inserted");
+    assert!(service.runtime().dataset(id).expect("read").is_some());
+    assert_eq!(service.runtime().schema_version().expect("version"), 1);
+}
+
+const TRACE_FIXTURE: &str = r#"{
+  "resourceSpans": [{
+    "resource": { "attributes": [{ "key": "service.name", "value": { "stringValue": "checkout" } }] },
+    "scopeSpans": [{
+      "scope": { "name": "checkout.http", "version": "1.0.0" },
+      "spans": [
+        { "traceId": "5b8efff798038103d269b633813fc60c", "spanId": "00f067aa0ba902b7", "name": "GET /checkout", "kind": 2, "startTimeUnixNano": "1544712660000000000", "endTimeUnixNano": "1544712665000000000", "status": { "code": 1 } },
+        { "traceId": "5b8efff798038103d269b633813fc60c", "spanId": "00f067aa0ba902b8", "parentSpanId": "00f067aa0ba902b7", "name": "SELECT users", "kind": 3, "startTimeUnixNano": "1544712661000000000", "endTimeUnixNano": "1544712662000000000", "status": { "code": 2, "message": "database timeout" } }
+      ]
+    }]
+  }]
+}"#;
+
+#[test]
+fn runtime_traces_are_imported_queried_and_deduplicated() {
+    use codecursor_app::runtime::DuplicatePolicy;
+
+    let (temp, service, repository_id) = indexed();
+    let file = temp.path().join("trace.json");
+    std::fs::write(&file, TRACE_FIXTURE).expect("fixture");
+
+    let first = service
+        .import_runtime_traces(repository_id, &file, Some("first"), DuplicatePolicy::Skip)
+        .expect("imported");
+    assert!(!first.skipped);
+    assert_eq!(first.dataset.trace_count, 1);
+    assert_eq!(first.dataset.span_count, 2);
+    assert!(
+        first.dataset.indexed_revision.is_some(),
+        "the fixture is a git repository"
+    );
+
+    let second = service
+        .import_runtime_traces(repository_id, &file, None, DuplicatePolicy::Skip)
+        .expect("second");
+    assert!(second.skipped);
+    assert_eq!(second.dataset.id, first.dataset.id);
+    assert!(service
+        .import_runtime_traces(repository_id, &file, None, DuplicatePolicy::Fail)
+        .is_err());
+
+    let datasets = service.runtime_datasets(repository_id).expect("datasets");
+    assert_eq!(datasets.len(), 1);
+    let traces = service
+        .runtime_traces(first.dataset.id, 10, 0)
+        .expect("traces");
+    assert_eq!(traces.len(), 1);
+    let detail = service
+        .runtime_trace(first.dataset.id, &traces[0].trace_id)
+        .expect("trace")
+        .expect("present");
+    assert_eq!(detail.spans.len(), 2);
+    assert_eq!(detail.mappings.len(), 0, "nothing was correlated yet");
+
+    // Filtered, paginated query and service list.
+    let page = service
+        .query_runtime_traces(
+            first.dataset.id,
+            &codecursor_app::TraceFilter::default(),
+            10,
+            0,
+        )
+        .expect("page");
+    assert_eq!(page.total, 1);
+    assert_eq!(page.traces.len(), 1);
+    let by_service = codecursor_app::TraceFilter {
+        service: Some("checkout".to_string()),
+        ..Default::default()
+    };
+    assert_eq!(
+        service
+            .query_runtime_traces(first.dataset.id, &by_service, 10, 0)
+            .expect("page")
+            .total,
+        1
+    );
+    let by_other = codecursor_app::TraceFilter {
+        service: Some("nope".to_string()),
+        ..Default::default()
+    };
+    assert_eq!(
+        service
+            .query_runtime_traces(first.dataset.id, &by_other, 10, 0)
+            .expect("page")
+            .total,
+        0
+    );
+    assert_eq!(
+        service
+            .runtime_trace_services(first.dataset.id)
+            .expect("services"),
+        vec!["checkout".to_string()]
+    );
+
+    // A trace compared with itself has no differences.
+    let comparison = service
+        .compare_runtime_traces(first.dataset.id, &traces[0].trace_id, &traces[0].trace_id)
+        .expect("compared");
+    assert!(comparison.comparable);
+    assert!(comparison.slower.is_empty());
+    assert!(comparison.faster.is_empty());
+
+    assert!(service
+        .delete_runtime_dataset(first.dataset.id)
+        .expect("deleted"));
+    assert!(service
+        .runtime_datasets(repository_id)
+        .expect("datasets")
+        .is_empty());
+
+    // Removing the repository also removes its runtime evidence.
+    service
+        .import_runtime_traces(repository_id, &file, Some("again"), DuplicatePolicy::Skip)
+        .expect("again");
+    service.remove_repository(repository_id).expect("removed");
+    assert!(service
+        .runtime_datasets(repository_id)
+        .expect("datasets")
+        .is_empty());
+}
+
+const CORRELATION_FIXTURE: &str = r#"{
+  "resourceSpans": [{
+    "resource": { "attributes": [{ "key": "service.name", "value": { "stringValue": "checkout" } }] },
+    "scopeSpans": [{
+      "scope": { "name": "checkout.http", "version": "1.0.0" },
+      "spans": [
+        { "traceId": "5b8efff798038103d269b633813fc60c", "spanId": "00f067aa0ba902b7", "name": "GET /checkout", "kind": 2, "startTimeUnixNano": "1544712660000000000", "endTimeUnixNano": "1544712665000000000", "status": { "code": 1 },
+          "attributes": [
+            { "key": "code.file.path", "value": { "stringValue": "/app/src/a.ts" } },
+            { "key": "code.line.number", "value": { "intValue": "2" } },
+            { "key": "code.function.name", "value": { "stringValue": "a" } }
+          ] }
+      ]
+    }]
+  }]
+}"#;
+
+#[test]
+fn runtime_correlation_maps_spans_to_indexed_symbols() {
+    let (temp, service, repository_id) = indexed();
+    let config = "[runtime.source_attributes]\nfile_path = [\"code.file.path\"]\n\n[[runtime.path_mappings]]\nfrom = \"/app/src\"\nto = \"src\"\n";
+    let saved = service
+        .save_runtime_config(repository_id, config)
+        .expect("config saved");
+    assert!(saved.valid);
+    assert_eq!(saved.mappings, 1);
+
+    let file = temp.path().join("trace.json");
+    std::fs::write(&file, CORRELATION_FIXTURE).expect("fixture");
+    let imported = service
+        .import_runtime_traces(
+            repository_id,
+            &file,
+            Some("correlated"),
+            codecursor_app::runtime::DuplicatePolicy::Skip,
+        )
+        .expect("imported");
+
+    let view = service
+        .correlate_runtime_dataset(repository_id, imported.dataset.id)
+        .expect("correlated");
+    assert_eq!(view.spans, 1);
+    assert_eq!(view.correlated, 1);
+    assert!(view
+        .by_confidence
+        .iter()
+        .any(|(confidence, count)| confidence == "EXACT_SOURCE" && *count == 1));
+    let mappings = service
+        .runtime_mappings(imported.dataset.id, 10)
+        .expect("mappings");
+    assert_eq!(mappings.len(), 1);
+    assert_eq!(mappings[0].target_type, "symbol");
+    assert_eq!(mappings[0].target_id, "a");
+    assert_eq!(mappings[0].source_path.as_deref(), Some("src/a.ts"));
+    assert_eq!(mappings[0].source_line, Some(2));
+
+    assert!(service
+        .save_runtime_config(
+            repository_id,
+            "[[runtime.path_mappings]]\nfrom = \"a\"\nto = \"../outside\"\n",
+        )
+        .is_err());
+}
+
+#[test]
 fn drift_compares_stored_frames() {
     use codecursor_app::HistoryFrame;
 

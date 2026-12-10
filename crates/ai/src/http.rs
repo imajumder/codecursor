@@ -1,23 +1,20 @@
-//! Minimal HTTP/1.1 client used to reach local model servers.
+//! Minimal HTTP/1.1 client used to reach model servers.
 //!
-//! CodeCursor talks to Ollama, LM Studio, llama.cpp and any other OpenAI
-//! compatible server that listens on plain HTTP. Only plain HTTP is supported:
-//! TLS termination requires a TLS stack that is not available in this build, so
-//! https base URLs are rejected with an explicit error instead of silently
-//! failing.
+//! Plain HTTP reaches local servers (Ollama, LM Studio, llama.cpp); HTTPS
+//! wraps the same connection in rustls with the Mozilla root store, so hosted
+//! OpenAI-compatible endpoints work without a second client. Certificates are
+//! always validated - there is no insecure mode.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 /// Errors raised by the transport.
 #[derive(Debug, thiserror::Error)]
 pub enum HttpError {
-    #[error("base URL is not a valid http:// URL: {0}")]
+    #[error("base URL is not a valid http:// or https:// URL: {0}")]
     InvalidUrl(String),
-
-    #[error("https is not supported by this build; point base_url at a local http server: {0}")]
-    TlsUnsupported(String),
 
     #[error("cannot connect to {address}: {message}")]
     Connect { address: String, message: String },
@@ -43,19 +40,18 @@ pub(crate) struct Endpoint {
     pub host: String,
     pub port: u16,
     pub path: String,
+    pub tls: bool,
 }
 
-/// Split a base URL of the form http://host:port/prefix into connect details.
+/// Split a base URL of the form http(s)://host:port/prefix into connect details.
 pub(crate) fn parse_base_url(base_url: &str) -> Result<Endpoint, HttpError> {
     let trimmed = base_url.trim();
-    let rest = match trimmed.strip_prefix("http://") {
-        Some(rest) => rest,
-        None => {
-            if trimmed.starts_with("https://") {
-                return Err(HttpError::TlsUnsupported(trimmed.to_string()));
-            }
-            return Err(HttpError::InvalidUrl(trimmed.to_string()));
-        }
+    let (rest, tls, default_port) = if let Some(rest) = trimmed.strip_prefix("https://") {
+        (rest, true, 443)
+    } else if let Some(rest) = trimmed.strip_prefix("http://") {
+        (rest, false, 80)
+    } else {
+        return Err(HttpError::InvalidUrl(trimmed.to_string()));
     };
     let (authority, path) = match rest.find('/') {
         Some(index) => (&rest[..index], &rest[index..]),
@@ -71,13 +67,18 @@ pub(crate) fn parse_base_url(base_url: &str) -> Result<Endpoint, HttpError> {
                 .map_err(|_| HttpError::InvalidUrl(trimmed.to_string()))?;
             (host.to_string(), port)
         }
-        None => (authority.to_string(), 80),
+        None => (authority.to_string(), default_port),
     };
     if host.is_empty() {
         return Err(HttpError::InvalidUrl(trimmed.to_string()));
     }
     let path = path.trim_end_matches('/').to_string();
-    Ok(Endpoint { host, port, path })
+    Ok(Endpoint {
+        host,
+        port,
+        path,
+        tls,
+    })
 }
 
 fn address_for(host: &str, port: u16) -> String {
@@ -86,6 +87,84 @@ fn address_for(host: &str, port: u16) -> String {
     } else {
         format!("{}:{}", host, port)
     }
+}
+
+/// The Mozilla root store, loaded once.
+fn tls_config() -> Result<Arc<rustls::ClientConfig>, HttpError> {
+    static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+    if let Some(config) = CONFIG.get() {
+        return Ok(config.clone());
+    }
+    // ring is the provider available in this offline build; the deprecation
+    // only concerns post-quantum suites, which are not part of this transport.
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let roots = rustls::RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|error| HttpError::Io(error.to_string()))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let config = Arc::new(config);
+    Ok(CONFIG.get_or_init(|| config.clone()).clone())
+}
+
+/// A TCP connection, optionally wrapped in TLS.
+enum Connection {
+    Plain(TcpStream),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+}
+
+impl Read for Connection {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Connection::Plain(stream) => stream.read(buffer),
+            Connection::Tls(stream) => stream.read(buffer),
+        }
+    }
+}
+
+impl Write for Connection {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Connection::Plain(stream) => stream.write(buffer),
+            Connection::Tls(stream) => stream.write(buffer),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Connection::Plain(stream) => stream.flush(),
+            Connection::Tls(stream) => stream.flush(),
+        }
+    }
+}
+
+fn connect(endpoint: &Endpoint, timeout: Duration) -> Result<Connection, HttpError> {
+    let address = address_for(&endpoint.host, endpoint.port);
+    let stream = TcpStream::connect(&address).map_err(|error| HttpError::Connect {
+        address: address.clone(),
+        message: error.to_string(),
+    })?;
+    stream
+        .set_read_timeout(Some(timeout))
+        .map_err(|error| HttpError::Io(error.to_string()))?;
+    stream
+        .set_write_timeout(Some(timeout))
+        .map_err(|error| HttpError::Io(error.to_string()))?;
+    if !endpoint.tls {
+        return Ok(Connection::Plain(stream));
+    }
+    let config = tls_config()?;
+    let server_name = rustls::pki_types::ServerName::try_from(endpoint.host.clone())
+        .map_err(|_| HttpError::InvalidUrl(endpoint.host.clone()))?;
+    let session = rustls::ClientConnection::new(config, server_name)
+        .map_err(|error| HttpError::Io(error.to_string()))?;
+    Ok(Connection::Tls(Box::new(rustls::StreamOwned::new(
+        session, stream,
+    ))))
 }
 
 /// Perform a POST with a JSON body and return the decoded response body.
@@ -101,16 +180,7 @@ pub fn post_json(
     let address = address_for(&endpoint.host, endpoint.port);
     let timeout = Duration::from_millis(timeout_ms.clamp(500, 600_000));
 
-    let mut stream = TcpStream::connect(&address).map_err(|error| HttpError::Connect {
-        address: address.clone(),
-        message: error.to_string(),
-    })?;
-    stream
-        .set_read_timeout(Some(timeout))
-        .map_err(|error| HttpError::Io(error.to_string()))?;
-    stream
-        .set_write_timeout(Some(timeout))
-        .map_err(|error| HttpError::Io(error.to_string()))?;
+    let mut stream = connect(&endpoint, timeout)?;
 
     let mut request = String::new();
     request.push_str(&format!("POST {} HTTP/1.1\r\n", path));
@@ -134,7 +204,7 @@ pub fn post_json(
     read_response(stream)
 }
 
-fn read_response(stream: TcpStream) -> Result<HttpResponse, HttpError> {
+fn read_response(stream: Connection) -> Result<HttpResponse, HttpError> {
     let mut reader = BufReader::new(stream);
     let mut status_line = String::new();
     reader
@@ -208,7 +278,7 @@ fn parse_status(line: &str) -> Result<u16, HttpError> {
         .ok_or_else(|| HttpError::Malformed(format!("bad status line: {}", line.trim())))
 }
 
-fn read_chunked(reader: &mut BufReader<TcpStream>) -> Result<String, HttpError> {
+fn read_chunked<R: BufRead>(reader: &mut R) -> Result<String, HttpError> {
     let mut body = Vec::new();
     loop {
         let mut size_line = String::new();
@@ -244,6 +314,7 @@ mod tests {
         assert_eq!(endpoint.host, "127.0.0.1");
         assert_eq!(endpoint.port, 11434);
         assert_eq!(endpoint.path, "");
+        assert!(!endpoint.tls);
 
         let endpoint = parse_base_url("http://localhost:8080/v1/").expect("endpoint");
         assert_eq!(endpoint.host, "localhost");
@@ -255,11 +326,48 @@ mod tests {
     }
 
     #[test]
-    fn rejects_https_and_garbage() {
-        assert!(matches!(
-            parse_base_url("https://api.groq.com/openai/v1"),
-            Err(HttpError::TlsUnsupported(_))
-        ));
+    fn parses_https_urls() {
+        let endpoint = parse_base_url("https://api.groq.com/openai/v1").expect("endpoint");
+        assert!(endpoint.tls);
+        assert_eq!(endpoint.host, "api.groq.com");
+        assert_eq!(endpoint.port, 443);
+        assert_eq!(endpoint.path, "/openai/v1");
+
+        let endpoint = parse_base_url("https://example.com:8443").expect("endpoint");
+        assert_eq!(endpoint.port, 8443);
+    }
+
+    #[test]
+    fn initializes_the_tls_stack() {
+        assert!(!webpki_roots::TLS_SERVER_ROOTS.is_empty());
+        let config = tls_config().expect("tls config");
+        let server_name =
+            rustls::pki_types::ServerName::try_from("example.com").expect("server name");
+        assert!(
+            rustls::ClientConnection::new(config, server_name).is_ok(),
+            "the client can be constructed with the root store"
+        );
+    }
+
+    /// Real handshake check, kept out of the offline suite. Run with:
+    /// `cargo test -p codecursor-ai https_round_trip -- --ignored`
+    #[test]
+    #[ignore = "requires network access"]
+    fn https_round_trip_to_a_public_host() {
+        let response = post_json(
+            "https://httpbin.org",
+            "/post",
+            &[("Content-Type".to_string(), "application/json".to_string())],
+            "{\"hello\":\"tls\"}",
+            20_000,
+        )
+        .expect("https response");
+        assert_eq!(response.status, 200);
+        assert!(response.body.contains("tls"));
+    }
+
+    #[test]
+    fn rejects_garbage() {
         assert!(matches!(
             parse_base_url("localhost:11434"),
             Err(HttpError::InvalidUrl(_))

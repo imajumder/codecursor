@@ -25,7 +25,7 @@
 
 ## Open items
 
-- HTTPS model transport: no TLS crate is available offline; the plain-HTTP limitation is unchanged and no insecure
-  workaround was added.
+- HTTPS model transport: implemented with rustls and the Mozilla root store. Certificates are always validated and
+  there is no insecure mode; local HTTP runtimes still work. API keys are DPAPI-protected at rest.
 - API keys are stored in the existing settings mechanism; secure OS credential storage is deferred.
 - Prompt-injection hardening for the AI investigation layer is specified but not implemented.

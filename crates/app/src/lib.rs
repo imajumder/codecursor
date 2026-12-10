@@ -22,6 +22,7 @@ pub mod intelligence;
 pub mod investigation_context;
 pub mod investigations;
 pub mod ownership;
+pub mod runtime;
 pub mod secrets;
 pub mod settings;
 pub mod test_intelligence;
@@ -45,6 +46,13 @@ use codecursor_storage::Database;
 pub use codecursor_ai::AiConfig;
 pub use codecursor_graph::ImpactReport;
 pub use codecursor_indexer::Stage;
+pub use codecursor_runtime::{
+    BehaviourComparison, BehaviourSummary, DatasetCompatibility, OperationDelta,
+    OperationRegression, OperationStats, PerformanceFilter, PerformanceView, RuntimeDataset,
+    RuntimeGraph, RuntimeGraphEdge, RuntimeGraphFilter, RuntimeGraphNode, RuntimeGraphSummary,
+    RuntimeMapping, RuntimeSpan, RuntimeTrace, ServiceStats, TimelinePoint, TraceComparison,
+    TraceFilter,
+};
 pub use codecursor_search::{ParsedQuery, SearchOutcome};
 pub use codecursor_storage::types::{
     ArchitectureEvaluation, CommitRecord, ConversationRecord, CoverageFileRecord, CoverageImport,
@@ -90,6 +98,8 @@ pub type Result<T, E = AppError> = std::result::Result<T, E>;
 /// Entry point for every repository operation.
 pub struct AppService {
     database: Database,
+    /// Runtime telemetry lives in its own database, next to the index.
+    runtime: codecursor_storage::runtime::RuntimeStore,
 }
 
 impl AppService {
@@ -101,20 +111,35 @@ impl AppService {
                 std::fs::create_dir_all(parent)?;
             }
         }
+        let runtime_path = path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("runtime")
+            .join("runtime.db");
+        if let Some(parent) = runtime_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
         Ok(Self {
             database: Database::open(path)?,
+            runtime: codecursor_storage::runtime::RuntimeStore::open(runtime_path)?,
         })
     }
 
-    /// In-memory database, used by the tests.
+    /// In-memory databases, used by the tests.
     pub fn in_memory() -> Result<Self> {
         Ok(Self {
             database: Database::open_in_memory()?,
+            runtime: codecursor_storage::runtime::RuntimeStore::open_in_memory()?,
         })
     }
 
     pub fn database(&self) -> &Database {
         &self.database
+    }
+
+    /// The runtime telemetry store (a separate database).
+    pub fn runtime(&self) -> &codecursor_storage::runtime::RuntimeStore {
+        &self.runtime
     }
 
     /// Register a folder as a repository without indexing it yet.
@@ -209,6 +234,10 @@ impl AppService {
     }
 
     pub fn remove_repository(&self, repository_id: i64) -> Result<()> {
+        // Runtime evidence lives in its own database, so it is removed first.
+        for dataset in self.runtime().datasets(repository_id, 500)? {
+            self.runtime().delete_dataset(dataset.id)?;
+        }
         self.database.remove_repository(repository_id)?;
         Ok(())
     }

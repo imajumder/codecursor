@@ -1,0 +1,13 @@
+[package]
+name = "codecursor-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Runtime Intelligence domain: OTLP normalization, trace model, aggregation and correlation"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+toml = "1"

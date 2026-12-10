@@ -7,7 +7,7 @@ Unicode true
 
 !define APP_NAME "CodeCursor"
 !define APP_EXE "codecursor-desktop.exe"
-!define APP_VERSION "0.7.0"
+!define APP_VERSION "0.8.0"
 !define APP_PUBLISHER "CodeCursor"
 !define APP_TAGLINE "See the architecture behind the code."
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\CodeCursor"
@@ -67,7 +67,7 @@ XPStyle on
   ${EndIf}
 !macroend
 
-VIProductVersion "0.7.0.0"
+VIProductVersion "0.8.0.0"
 VIAddVersionKey /LANG=1033 "ProductName" "${APP_NAME}"
 VIAddVersionKey /LANG=1033 "ProductVersion" "${APP_VERSION}"
 VIAddVersionKey /LANG=1033 "FileDescription" "CodeCursor installer"

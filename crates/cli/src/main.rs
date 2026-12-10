@@ -228,6 +228,7 @@ fn print_help() {
     println!("  archaeology <repo> <path>  commit history, churn and co-changes of a file");
     println!("  tests <repo>              discovered test files, cases and source mappings");
     println!("  bench <repo>              time each intelligence service on this repository");
+    println!("  runtime <sub> <repo> ...  runtime: import <file> | datasets | trace <ds> <trace> | graph <ds> | performance <ds> | compare <ds> <ds>");
     println!("  git <repo>                commits, hotspots and co-changes");
     println!("  ask <repo> <question>     grounded assistant answer");
     println!("  rules                     list the quality rules");
@@ -838,6 +839,209 @@ fn run() -> Result<ExitCode, String> {
                 );
             }
             Ok(ExitCode::SUCCESS)
+        }
+        "runtime" => {
+            use codecursor_app::runtime::DuplicatePolicy;
+            use codecursor_app::{PerformanceFilter, RuntimeGraphFilter};
+
+            let sub = args.positional.first().map(String::as_str).ok_or(
+                "runtime needs a subcommand: import, datasets, trace, graph, performance, compare",
+            )?;
+            let selector = args.positional.get(1).ok_or("runtime needs a repository")?;
+            let id = service
+                .resolve_repository(selector)
+                .map_err(|error| error.to_string())?
+                .id;
+            let dataset_id = |index: usize| -> Result<i64, String> {
+                args.positional
+                    .get(index)
+                    .ok_or_else(|| "this subcommand needs a dataset id".to_string())?
+                    .parse()
+                    .map_err(|_| "the dataset id must be a number".to_string())
+            };
+            match sub {
+                "import" => {
+                    let path = args
+                        .positional
+                        .get(2)
+                        .ok_or("runtime import needs a traces file")?;
+                    let view = service
+                        .import_runtime_traces(
+                            id,
+                            std::path::Path::new(path),
+                            None,
+                            DuplicatePolicy::Skip,
+                        )
+                        .map_err(|error| error.to_string())?;
+                    if args.json {
+                        return print_json(&view);
+                    }
+                    if view.skipped {
+                        println!(
+                            "identical content is already stored as dataset #{}",
+                            view.duplicate_of.unwrap_or(0)
+                        );
+                    } else {
+                        println!(
+                            "dataset #{} `{}`: {} traces, {} spans, {} ({} rejected)",
+                            view.dataset.id,
+                            view.dataset.name,
+                            view.dataset.trace_count,
+                            view.dataset.span_count,
+                            view.dataset.status,
+                            view.rejected
+                        );
+                    }
+                    Ok(ExitCode::SUCCESS)
+                }
+                "datasets" => {
+                    let list = service
+                        .runtime_datasets(id)
+                        .map_err(|error| error.to_string())?;
+                    if args.json {
+                        return print_json(&list);
+                    }
+                    for entry in &list {
+                        println!(
+                            "#{:<4} {:<24} {:<8} {:>7} traces {:>8} spans  {}  {}",
+                            entry.id,
+                            entry.name,
+                            entry.status,
+                            entry.trace_count,
+                            entry.span_count,
+                            entry.imported_at,
+                            entry.source_revision.as_deref().unwrap_or("-")
+                        );
+                    }
+                    Ok(ExitCode::SUCCESS)
+                }
+                "trace" => {
+                    let dataset = dataset_id(2)?;
+                    let trace_id = args
+                        .positional
+                        .get(3)
+                        .ok_or("runtime trace needs a trace id")?;
+                    let view = service
+                        .runtime_trace(dataset, trace_id)
+                        .map_err(|error| error.to_string())?
+                        .ok_or("no such trace in this dataset")?;
+                    if args.json {
+                        return print_json(&view);
+                    }
+                    println!(
+                        "trace {} in dataset #{}: {} spans, {} ns, status {}",
+                        view.trace.trace_id,
+                        dataset,
+                        view.spans.len(),
+                        view.trace.duration,
+                        view.trace.status
+                    );
+                    for span in &view.spans {
+                        println!(
+                            "  {:<16} {:<30} {:>10} ns  {}  {}",
+                            span.span_id,
+                            span.name,
+                            span.duration,
+                            span.service.as_deref().unwrap_or("-"),
+                            span.status_code
+                        );
+                    }
+                    Ok(ExitCode::SUCCESS)
+                }
+                "graph" => {
+                    let dataset = dataset_id(2)?;
+                    let view = service
+                        .query_runtime_graph(id, dataset, &RuntimeGraphFilter::default())
+                        .map_err(|error| error.to_string())?;
+                    if args.json {
+                        return print_json(&view);
+                    }
+                    println!(
+                        "{} nodes, {} edges | both {} observed-only {} static-only {} unresolved {}",
+                        view.nodes.len(),
+                        view.edges.len(),
+                        view.summary.both,
+                        view.summary.observed_only,
+                        view.summary.static_only,
+                        view.summary.unresolved
+                    );
+                    for edge in view.edges.iter().take(args.limit) {
+                        println!(
+                            "  {:<8} {} -> {} ({}x)",
+                            edge.kind, edge.source, edge.target, edge.observations
+                        );
+                    }
+                    Ok(ExitCode::SUCCESS)
+                }
+                "performance" => {
+                    let dataset = dataset_id(2)?;
+                    let view = service
+                        .query_runtime_performance(dataset, &PerformanceFilter::default())
+                        .map_err(|error| error.to_string())?;
+                    if args.json {
+                        return print_json(&view);
+                    }
+                    println!(
+                        "{} spans, {} traces, {} services, {} errors, median {} ns",
+                        view.spans, view.traces, view.services, view.error_spans, view.median_ns
+                    );
+                    for operation in view.operations.iter().take(args.limit) {
+                        println!(
+                            "  {:<30} {:<16} n={:<6} median={:<10} p95={:<10} errors={}",
+                            operation.operation,
+                            operation.service.as_deref().unwrap_or("-"),
+                            operation.samples,
+                            operation.median_ns,
+                            operation.p95_ns,
+                            operation.error_rate
+                        );
+                    }
+                    Ok(ExitCode::SUCCESS)
+                }
+                "compare" => {
+                    let baseline = dataset_id(2)?;
+                    let candidate: i64 = args
+                        .positional
+                        .get(3)
+                        .ok_or("runtime compare needs a candidate dataset id")?
+                        .parse()
+                        .map_err(|_| "the dataset id must be a number".to_string())?;
+                    let view = service
+                        .compare_runtime_behaviour(id, baseline, candidate, 20)
+                        .map_err(|error| error.to_string())?;
+                    if args.json {
+                        return print_json(&view);
+                    }
+                    println!(
+                        "comparable {} | latency up {} down {} | errors up {} | new {} gone {} | insufficient {}",
+                        view.compatibility.comparable,
+                        view.summary.latency_increased,
+                        view.summary.latency_decreased,
+                        view.summary.error_rate_increased,
+                        view.summary.newly_observed,
+                        view.summary.no_longer_observed,
+                        view.summary.insufficient
+                    );
+                    for operation in view
+                        .operations
+                        .iter()
+                        .filter(|entry| entry.classification != "UNCHANGED")
+                        .take(args.limit)
+                    {
+                        println!(
+                            "  {:<20} {:<30} median {} -> {} ns  errors {:.2} -> {:.2}",
+                            operation.classification,
+                            operation.operation,
+                            operation.baseline_median_ns,
+                            operation.candidate_median_ns,
+                            operation.baseline_error_rate,
+                            operation.candidate_error_rate
+                        );
+                    }
+                    Ok(ExitCode::SUCCESS)
+                }
+                other => Err(format!("unknown runtime subcommand: {other}")),
+            }
         }
         "bench" => {
             let id = repository_id(&service, &args)?;

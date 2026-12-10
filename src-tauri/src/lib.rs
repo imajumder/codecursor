@@ -29,6 +29,15 @@ use codecursor_app::drift::DriftView;
 use codecursor_app::flow::FlowView;
 use codecursor_app::incident::IncidentView;
 use codecursor_app::intelligence::IntelligenceOverview;
+use codecursor_app::runtime::{
+    PagedRuntimeTraces, RetentionApplied, RetentionView, RuntimeConfigView, RuntimeImportPreview,
+    RuntimeImportView, RuntimeOverviewView, RuntimeTraceView,
+};
+use codecursor_runtime::RetentionPolicy;
+use codecursor_app::{
+    BehaviourComparison, PerformanceFilter, PerformanceView, RuntimeDataset, RuntimeGraph,
+    RuntimeGraphFilter, TraceComparison, TraceFilter,
+};
 use codecursor_app::test_intelligence::TestIntelligenceView;
 use codecursor_app::investigations::{InvestigationDetail, InvestigationSummary};
 use codecursor_app::NewInvestigation;
@@ -42,6 +51,10 @@ use tauri::{Manager, State};
 
 mod dialog;
 mod process;
+mod receiver;
+
+use codecursor_runtime::receiver::ReceiverStatus;
+use receiver::ReceiverManager;
 
 use process::TestRunView;
 
@@ -696,6 +709,264 @@ fn test_impact(
         .map_err(|error| error.to_string())
 }
 
+/// Starts the optional OTLP receiver on loopback. It is never started
+/// implicitly.
+#[tauri::command(rename_all = "camelCase")]
+fn export_runtime_dataset(
+    state: State<'_, AppState>,
+    dataset_id: i64,
+    include_attributes: bool,
+    trace_limit: usize,
+) -> CommandResult<String> {
+    service(&state)?
+        .export_runtime_dataset(dataset_id, include_attributes, trace_limit)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn runtime_overview(
+    state: State<'_, AppState>,
+    repository_id: i64,
+) -> CommandResult<RuntimeOverviewView> {
+    service(&state)?
+        .runtime_overview(repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn reassign_runtime_dataset(
+    state: State<'_, AppState>,
+    id: i64,
+    repository_id: i64,
+) -> CommandResult<bool> {
+    service(&state)?
+        .reassign_runtime_dataset(id, repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn rename_runtime_dataset(
+    state: State<'_, AppState>,
+    id: i64,
+    name: String,
+) -> CommandResult<bool> {
+    service(&state)?
+        .rename_runtime_dataset(id, &name)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn runtime_config(
+    state: State<'_, AppState>,
+    repository_id: i64,
+) -> CommandResult<RuntimeConfigView> {
+    service(&state)?
+        .runtime_config(repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn save_runtime_config(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    text: String,
+) -> CommandResult<RuntimeConfigView> {
+    service(&state)?
+        .save_runtime_config(repository_id, &text)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn runtime_retention(
+    state: State<'_, AppState>,
+    repository_id: i64,
+) -> CommandResult<RetentionView> {
+    service(&state)?
+        .runtime_retention(repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn save_runtime_retention(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    policy: RetentionPolicy,
+) -> CommandResult<RetentionView> {
+    service(&state)?
+        .save_runtime_retention(repository_id, &policy)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn apply_runtime_retention(
+    state: State<'_, AppState>,
+    repository_id: i64,
+) -> CommandResult<RetentionApplied> {
+    service(&state)?
+        .apply_runtime_retention(repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn delete_runtime_dataset(state: State<'_, AppState>, id: i64) -> CommandResult<bool> {
+    service(&state)?
+        .delete_runtime_dataset(id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn start_runtime_receiver(
+    state: State<'_, AppState>,
+    receiver: State<'_, ReceiverManager>,
+    repository_id: i64,
+    port: Option<u16>,
+) -> CommandResult<ReceiverStatus> {
+    let path = state.database_path.clone().ok_or_else(|| {
+        state
+            .startup_error
+            .clone()
+            .unwrap_or_else(|| "the index database is unavailable".to_string())
+    })?;
+    receiver.start(path, repository_id, port)
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn stop_runtime_receiver(
+    receiver: State<'_, ReceiverManager>,
+) -> CommandResult<ReceiverStatus> {
+    receiver.stop()
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn runtime_receiver_status(
+    receiver: State<'_, ReceiverManager>,
+) -> CommandResult<ReceiverStatus> {
+    receiver.status()
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn runtime_datasets(
+    state: State<'_, AppState>,
+    repository_id: i64,
+) -> CommandResult<Vec<RuntimeDataset>> {
+    service(&state)?
+        .runtime_datasets(repository_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn import_runtime_traces(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    path: String,
+    name: Option<String>,
+    duplicate: Option<String>,
+) -> CommandResult<RuntimeImportView> {
+    let policy = match duplicate.as_deref() {
+        Some("named") => codecursor_app::runtime::DuplicatePolicy::ImportNamed(
+            name.clone().unwrap_or_else(|| "runtime import".to_string()),
+        ),
+        Some("fail") => codecursor_app::runtime::DuplicatePolicy::Fail,
+        _ => codecursor_app::runtime::DuplicatePolicy::Skip,
+    };
+    service(&state)?
+        .import_runtime_traces(repository_id, std::path::Path::new(&path), name.as_deref(), policy)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn preview_runtime_import(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    path: String,
+) -> CommandResult<RuntimeImportPreview> {
+    service(&state)?
+        .preview_runtime_import(repository_id, std::path::Path::new(&path))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn query_runtime_traces(
+    state: State<'_, AppState>,
+    dataset_id: i64,
+    filter: TraceFilter,
+    limit: usize,
+    offset: usize,
+) -> CommandResult<PagedRuntimeTraces> {
+    service(&state)?
+        .query_runtime_traces(dataset_id, &filter, limit, offset)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn compare_runtime_behaviour(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    baseline_id: i64,
+    candidate_id: i64,
+    min_samples: u32,
+) -> CommandResult<BehaviourComparison> {
+    service(&state)?
+        .compare_runtime_behaviour(repository_id, baseline_id, candidate_id, min_samples)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn query_runtime_performance(
+    state: State<'_, AppState>,
+    dataset_id: i64,
+    filter: PerformanceFilter,
+) -> CommandResult<PerformanceView> {
+    service(&state)?
+        .query_runtime_performance(dataset_id, &filter)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn query_runtime_graph(
+    state: State<'_, AppState>,
+    repository_id: i64,
+    dataset_id: i64,
+    filter: RuntimeGraphFilter,
+) -> CommandResult<RuntimeGraph> {
+    service(&state)?
+        .query_runtime_graph(repository_id, dataset_id, &filter)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn runtime_trace(
+    state: State<'_, AppState>,
+    dataset_id: i64,
+    trace_id: String,
+) -> CommandResult<Option<RuntimeTraceView>> {
+    service(&state)?
+        .runtime_trace(dataset_id, &trace_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn runtime_trace_services(
+    state: State<'_, AppState>,
+    dataset_id: i64,
+) -> CommandResult<Vec<String>> {
+    service(&state)?
+        .runtime_trace_services(dataset_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn compare_runtime_traces(
+    state: State<'_, AppState>,
+    dataset_id: i64,
+    left: String,
+    right: String,
+) -> CommandResult<TraceComparison> {
+    service(&state)?
+        .compare_runtime_traces(dataset_id, &left, &right)
+        .map_err(|error| error.to_string())
+}
+
 #[tauri::command(rename_all = "camelCase")]
 fn intelligence_overview(
     state: State<'_, AppState>,
@@ -1263,6 +1534,7 @@ pub fn run() {
                 }
             };
             app.manage(state);
+            app.manage(ReceiverManager::new());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1322,6 +1594,29 @@ pub fn run() {
             store_coverage,
             coverage_imports,
             compare_coverage,
+            runtime_datasets,
+            runtime_overview,
+            export_runtime_dataset,
+            rename_runtime_dataset,
+            reassign_runtime_dataset,
+            delete_runtime_dataset,
+            runtime_config,
+            save_runtime_config,
+            runtime_retention,
+            save_runtime_retention,
+            apply_runtime_retention,
+            start_runtime_receiver,
+            stop_runtime_receiver,
+            runtime_receiver_status,
+            import_runtime_traces,
+            preview_runtime_import,
+            query_runtime_traces,
+            query_runtime_graph,
+            query_runtime_performance,
+            compare_runtime_behaviour,
+            runtime_trace,
+            runtime_trace_services,
+            compare_runtime_traces,
             intelligence_overview,
             investigations,
             investigation,

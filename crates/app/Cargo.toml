@@ -13,12 +13,14 @@ codecursor-graph = { workspace = true }
 codecursor-quality = { workspace = true }
 codecursor-architecture = { workspace = true }
 codecursor-gitintel = { workspace = true }
+codecursor-runtime = { workspace = true }
 codecursor-search = { workspace = true }
 codecursor-storage = { workspace = true }
 codecursor-resolver = { workspace = true }
 codecursor-ai = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+chrono = { workspace = true }
 thiserror = { workspace = true }
 sha2 = { workspace = true }
 

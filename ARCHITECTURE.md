@@ -18,6 +18,7 @@ same service layer.
 | `codecursor-gitintel` | Git history extraction through the git CLI, with filtering by revision, author and date, and commit-to-commit file diffs |
 | `codecursor-quality` | Rule definitions and evaluation, health score |
 | `codecursor-architecture` | Architecture Constitution: policy model, TOML validation with line diagnostics and deterministic rule evaluation |
+| `codecursor-runtime` | Runtime Intelligence domain: OTLP JSON decoding, span validation, trace hierarchy, performance aggregation, behavioural comparison and source correlation |
 | `codecursor-indexer` | Orchestrates a full run: scan, parse (with a content-hash cache), resolve, graph, git, quality, persist, report |
 | `codecursor-ai` | HTTP transport, provider configuration, grounded context bundle and offline answers |
 | `codecursor-app` | Service layer: every query the UI and the CLI need, plus ownership, commit diffs, check baselines, exports, alerts and workspace settings |
@@ -80,6 +81,11 @@ SQLite schema version 4:
 Migration 2 adds the history tables, migration 3 adds the workspace, settings, cache, baseline and watchlist tables
 plus the run health columns, and migration 4 adds the semantic relationship layer; a database written by an earlier
 version is upgraded in place on open.
+
+Runtime telemetry uses a **separate** SQLite database (`runtime/runtime.db` beside the index) with its own schema
+version, defined in `crates/storage/src/runtime_schema.rs`. It is joined to the repository index only through
+source mappings, so high-volume spans never bloat the repository database and static, observed and inferred
+evidence stay in distinct stores.
 
 Every read the UI performs is expressed as a query in `codecursor-storage/src/read.rs`; there is no second source of
 truth and no mock data path.
@@ -161,7 +167,7 @@ keeps the documented behaviour:
 | `notify` watcher | Metadata polling | `notify` is unavailable |
 | `ignore` crate | Own gitignore matcher | `ignore` and `globset` are unavailable |
 | `git2` | Git CLI with fixed arguments | `git2` and its TLS stack are unavailable |
-| `reqwest` | Small HTTP/1.1 client over `TcpStream` | `reqwest` and TLS crates are unavailable, hence explicit rejection of HTTPS endpoints |
+| `reqwest` | Small HTTP/1.1 client over `TcpStream`, with rustls for `https://` | `reqwest` is unavailable; rustls and webpki-roots are cached locally |
 
 ## Frontend
 

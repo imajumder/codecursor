@@ -113,23 +113,20 @@ fn talks_http_to_a_local_server() {
 }
 
 #[test]
-fn refuses_disabled_and_https_configurations() {
+fn refuses_disabled_configurations() {
     let client = AiClient::new(AiConfig::default()).expect("client");
     assert!(matches!(
         client.complete(&messages()),
         Err(AiError::Disabled)
     ));
 
+    // A hosted HTTPS provider is a valid configuration; the URL and TLS setup
+    // are covered by the transport unit tests instead of a networked test.
     let config = AiConfig {
         enabled: true,
         ..AiConfig::default().with_provider(AiProvider::Groq)
     };
-    let client = AiClient::new(config).expect("client");
-    let error = client.complete(&messages()).expect_err("https refused");
-    match error {
-        AiError::Transport(codecursor_ai::HttpError::TlsUnsupported(_)) => {}
-        other => panic!("unexpected error: {}", other),
-    }
+    assert!(AiClient::new(config).is_ok());
 
     let bad = AiConfig {
         base_url: String::new(),

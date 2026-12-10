@@ -1,3 +1,54 @@
+# CodeCursor 0.8.0
+
+Runtime Intelligence: connecting what the code says should happen with evidence of what actually happened. The
+repository index is unchanged; execution evidence lives in its own local database and is joined to the index only
+through mappings that carry their confidence and provenance.
+
+## Runtime evidence
+
+- OTLP/HTTP **JSON** traces are imported from a file or sent to an optional local receiver (loopback only, bearer
+  token, size/rate limits, orderly shutdown). Protobuf is documented as deferred because no decoder crate is
+  available offline and a partial binary decoder is not acceptable.
+- Spans keep 64-bit nanosecond timestamps as integers, resource and scope attributes, events and links. Attributes
+  are bounded (count, size, depth) and sensitive keys are redacted; exclusions are configurable.
+- Datasets record format, fingerprint, source revision, indexed revision and an observation window. Duplicate content
+  is detected before import.
+
+## Source correlation
+
+OpenTelemetry `code.*` attributes (canonical and deprecated) are normalized, with configurable aliases, path-prefix
+mappings, service mappings and excluded attributes in `.codecursor/runtime.toml`. Matching is deterministic
+(explicit mapping, exact path, line-in-symbol, unique symbol, service mapping, heuristic) and ambiguity is reported
+rather than resolved arbitrarily. A revision mismatch downgrades a location instead of presenting it as verified.
+
+## Investigation
+
+- **Trace Explorer**: filtered, paginated traces, a waterfall, a span inspector with resource/scope attributes and
+  source navigation, and trace comparison.
+- **Execution Graph**: static, observed and combined modes with distinct edge styles, time window, branch focus and
+  a static-vs-observed summary.
+- **Performance**: nearest-rank percentiles with sample-count thresholds, latency distribution, timeline, service
+  comparison and inclusive/exclusive durations.
+- **Behaviour Changes**: compatibility warnings and evidence-based classifications (never causal claims).
+- **Runtime Overview** and **Runtime Datasets**: totals, receiver controls, import preview, rename, compare, export,
+  repository reassignment and retention with a preview.
+
+## Integration
+
+The assistant receives runtime investigation context assembled in Rust and can open the runtime evidence it cites.
+Static, observed and inferred evidence stay separate throughout.
+
+## Verification
+
+292 Rust tests pass, clippy is clean, formatting is clean; the frontend type check, bundle, command contract
+(98/98/98), i18n parity (1314 keys per language) and theme parity (15 tokens) pass; the Windows x64 installer is
+built with a SHA-256 checksum.
+
+## Deferred (documented in `docs/v0.8.0/`)
+
+OTLP Protobuf ingestion, frontend interaction tests (no runner offline), Incident Mode to runtime trace links, and
+behaviour source references.
+
 # CodeCursor 0.7.0
 
 Investigation Intelligence. The engines introduced in 0.6.0 now have their desktop workspaces, a shared investigation
@@ -61,9 +112,8 @@ is built with a SHA-256 checksum.
 
 ## Deferred (documented in `docs/v0.7.0/`)
 
-Coverage persistence and comparison, a standalone Investigations list screen, layer-graph rule exceptions, deeper
-Data Flow chains, symbol-level archaeology, and remote HTTPS model transport (no TLS crate is available offline; no
-insecure workaround was added).
+Deeper Data Flow chains and symbol-level archaeology are documented in `docs/v0.7.0/`. Model endpoints now also work
+over HTTPS through rustls with the Mozilla root store (certificates always validated, no insecure mode).
 
 # CodeCursor 0.6.0
 

@@ -1,12 +1,30 @@
 # Project Status
 
-Last verified: this working tree (0.7.0), 2026-12-09, Windows x64, Rust 1.100.1 (MSVC), Node 24, cargo built with
+Last verified: this working tree (0.8.0), 2026-12-11, Windows x64, Rust 1.100.1 (MSVC), Node 24, cargo built with
 `--offline`. Every statement below was checked by running a command in this workspace unless it is listed under "not
 verified".
 
 In this sandbox the system temp directory is not writable by child processes, so the test and frontend commands were
 run with `TEMP`/`TMP` pointing at a folder inside the workspace. That is an environment restriction, not a project
 setting.
+
+## v0.8.0 release
+
+Runtime Intelligence, built on the v0.7.0 release:
+
+- A separate runtime telemetry database (own schema version) with OTLP/HTTP JSON trace import from a file or the
+  optional loopback receiver, typed spans with 64-bit nanosecond timestamps, and bounded, redacted attributes.
+- Source correlation from OpenTelemetry `code.*` attributes (canonical and deprecated, configurable), path mappings,
+  deterministic matching with confidence classes, revision checks and service mappings, configured in
+  `.codecursor/runtime.toml`.
+- Six Runtime screens (Runtime Overview, Trace Explorer, Execution Graph, Performance, Behaviour Changes, Runtime
+  Datasets) plus the `RUNTIME` navigation group, the universal Inspector for spans and operations, retention with a
+  preview, dataset export, and runtime CLI subcommands.
+- Runtime investigation context for the assistant with evidence navigation.
+- Dependency note: OTLP Protobuf remains deferred (no decoder crate offline; a partial decoder is not acceptable).
+
+The full v0.7 reconciliation, architecture, data model, correlation strategy, UI, security, performance and test
+plans are in `docs/v0.8.0/`.
 
 ## v0.7.0 release
 
@@ -24,8 +42,7 @@ Investigation Intelligence, building on the 0.6.0 foundation:
   overscrolls. Monaco loads only the grammars the scanner can classify.
 - Navigation regrouped into Workspace / Understand / Investigate / Govern / Evolution / Analyze / Knowledge / System,
   with an Intelligence Overview pulse on the home screen.
-- Deferred and documented in `docs/v0.7.0/`: coverage persistence and comparison, a standalone Investigations list,
-  deeper Data Flow chains, symbol-level archaeology and remote HTTPS model transport.
+- Deferred and documented in `docs/v0.7.0/`: deeper Data Flow chains and symbol-level archaeology.
 
 ## v0.6.0 release
 
@@ -74,7 +91,7 @@ verified in this build:
 | Repository | <https://github.com/imajumder/codecursor> (public), branch `main` |
 | Line endings | `.gitattributes` stores text with LF (Windows scripts and installer markup with CRLF) |
 | Tags in this checkout | `v0.1.0`, `v0.2.0`, `v0.4.0` |
-| Version | `0.7.0` in the working tree (unreleased); the latest tag in this clone is `v0.6.0` after the 0.6.0 release was tagged in this session |
+| Version | `0.8.0` in the working tree (unreleased); the latest tag in this clone is `v0.7.0` |
 
 An earlier revision of this document claimed a `v0.3.0` release. No such tag exists in this checkout, so the claim
 is not repeated; the 0.3.0 features (time-lapse, removal simulation) are present in the working tree and covered by
@@ -85,18 +102,17 @@ on top of it.
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Workspace tests | `cargo test --workspace --offline` | **220 passed, 0 failed** (41 binaries) |
+| Workspace tests | `cargo test --workspace --offline` | **292 passed, 0 failed** (plus 1 ignored network test and 1 ignored benchmark) |
 | Desktop release | `cargo build --offline --release --features custom-protocol` in `src-tauri` | success |
 | Frontend type check | `npm run typecheck` in `ui` | success |
-| Frontend bundle | `npm run build` in `ui` | success: entry 352.90 kB (90.83 kB gzip), CSS 36.43 kB (7.15 gzip), react 165.57 kB, vendor 42.55 kB, graph 379.06 kB, charts 1 040.15 kB, monaco 2 355.33 kB (gzip 607.67) plus its 230.61 kB worker |
-| Command contract | `node ui/scripts/check-contract.mjs` | 56 commands, 56 invocations, 56 return types, no drift |
-| Interface resources | `node ui/scripts/check-i18n.mjs` | 918 English keys, 918 Hindi keys; every statically referenced key exists (790 are found statically; `nav.*`, `view.*`, `severity.*`, the recommendation tables and the quick-action labels are resolved dynamically and reported as false positives) |
+| Frontend bundle | `npm run build` in `ui` | success (sizes in KiB from the built files): entry 525.66, CSS 37.17, react 163.67, vendor 41.56, graph 370.18, charts 1 016.42, monaco 2 300.48 plus its 225.27 worker and 66.84 monaco CSS |
+| Command contract | `node ui/scripts/check-contract.mjs` | 98 commands, 98 invocations, 98 return types, no drift |
+| Interface resources | `node ui/scripts/check-i18n.mjs` | 1314 English keys, 1314 Hindi keys; every statically referenced key exists (1153 are found statically; `nav.*`, `view.*`, `severity.*`, the recommendation tables and the legend labels are resolved dynamically and reported as false positives) |
 | Theme parity | `node ui/scripts/check-theme.mjs` | 15 custom tokens in both `:root` and `[data-theme="light"]` |
 | Formatting | `cargo fmt --all --check` | clean |
 | Lints | `cargo clippy --offline --workspace --all-targets` | clean, no warnings |
-| Version consistency | `node scripts/sync-version.mjs` | `0.7.0` everywhere (Cargo, Tauri, UI, NSIS, install.ps1) |
-| Installer build | `makensis scripts\installer.nsi` | success: `dist/CodeCursor-Setup-x64.exe` 3 760 699 bytes, SHA-256 `8AC87262774937EC92E163EB16B0A91A0C70BAFCA109E00BA9B4DDB8B5C8A376`, `dist/SHA256SUMS.txt` rewritten |
-| Installer build | `makensis scripts\installer.nsi` | success: `dist/CodeCursor-Setup-x64.exe` 4 073 675 bytes, SHA-256 `8D8F88EC58E6D0186150804E74A011911466A8E48C6064BBCED2EA6DBDC3DD12`, `dist/SHA256SUMS.txt` rewritten |
+| Version consistency | `node scripts/sync-version.mjs` | `0.8.0` everywhere (Cargo, Tauri, UI, NSIS, install.ps1) |
+| Installer build | `makensis scripts\installer.nsi` | success: `dist/CodeCursor-Setup-x64.exe` 4 953 460 bytes, SHA-256 `97FC97031C074689E559F0AEF377DAB42D75B54CB01FE8F1C69B0C52DE6D905C`, `dist/SHA256SUMS.txt` rewritten; installed and verified (`0.8.0` in the registry and the executable) |
 
 ### Test coverage added in 0.4.0
 
@@ -119,7 +135,6 @@ type check, the production bundle, the command contract check, the i18n parity c
 | Manual dark/light review of every screen | No interactive desktop window in this session | Both themes share all 15 tokens (enforced by `check-theme.mjs`) and every colour goes through a semantic utility |
 | Playwright end-to-end tests | The npm registry is unreachable, so `@playwright/test` and browsers cannot be installed | `ui/scripts/check-contract.mjs` plus the type check and the bundle |
 | Reading Actions logs or publishing a release | No authenticated GitHub access in this session | The `CI` and `Release` workflows are checked in |
-| HTTPS model providers | No TLS implementation is linked | HTTPS base URLs fail with an explicit `TlsUnsupported` error; local HTTP runtimes work |
 | Code signing | No certificate available | `dist/SHA256SUMS.txt` publishes the checksum for verification |
 
 ## Feature status
@@ -148,7 +163,7 @@ type check, the production bundle, the command contract check, the i18n parity c
 | Watchlist alerts | Done | crossing unit tests and an app service test |
 | i18n (English and Hindi resources) | Done for the interface | `check-i18n.mjs` (560 keys per language), type check and bundle |
 | Theme parity (dark and light) | Done | `check-theme.mjs`: 15 tokens in both themes |
-| Assistant grounding, offline fallback, provider transport | Done for plain HTTP providers | 11 ai tests including a loopback HTTP server test |
+| Assistant grounding, offline fallback, provider transport | Done for HTTP and HTTPS providers | 13 ai tests including a loopback HTTP server test and a rustls configuration test; a live HTTPS round trip was verified once with an ignored network test |
 | Shared service layer (desktop, CLI, tests) | Done | 26 app tests |
 | CLI: index, overview, architecture, search, file, impact, remove-sim, rename-sim, commit-diff, ownership, history, history-build, quality, check, sql, export, git, ask, repos, rules, workspaces, version | Done | smoke run on this repository |
 | Desktop shell with 35 commands | Done | `cargo check` and a release build in `src-tauri`; contract check |

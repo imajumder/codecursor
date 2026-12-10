@@ -5,7 +5,23 @@ semantic versioning.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-11
+
 ### Added
+
+- Runtime Intelligence: a separate runtime telemetry database with its own schema version, OTLP/HTTP JSON
+  trace import from a file or the optional loopback receiver, typed spans with 64-bit nanosecond timestamps, and
+  bounded attributes with sensitive-key redaction.
+- Source correlation from OpenTelemetry code attributes (canonical and deprecated aliases, configurable per
+  repository), path-prefix mappings, deterministic matching with confidence classes, revision-mismatch downgrades
+  and service mappings.
+- Six Runtime screens: Runtime Overview, Trace Explorer (waterfall and span inspector), Execution Graph
+  (static/observed/combined with distinct edge semantics), Performance Intelligence, Behaviour Changes and Runtime
+  Datasets, plus the `RUNTIME` navigation group.
+- Runtime investigation context for the assistant, with evidence navigation back to the dataset and trace.
+- Runtime CLI subcommands (`runtime import`, `datasets`, `trace`, `graph`, `performance`, `compare`) and dataset
+  export as JSON.
+- Retention policy with an explicit preview and apply, and a large-dataset benchmark harness (1k/10k/100k spans).
 
 - Persisted coverage imports (schema v6): each report keeps its format, fingerprint, Git revision, file records with
   remapping status and line records. Two stored reports can be compared explicitly (lines gained and lost, per-file
@@ -13,7 +29,11 @@ semantic versioning.
 - Test Intelligence workspace: relationship graph, coverage comparison and ranked test impact next to the explorer.
   The impact score is deterministic and documented (3 per directly imported changed file, 1 for a unique name match),
   and aggregate coverage is shown as context, never as per-test attribution.
-- `test_impact`, `store_coverage`, `coverage_imports` and `compare_coverage` Tauri commands (60 total).
+- `test_impact`, `store_coverage`, `coverage_imports` and `compare_coverage` Tauri commands.
+- HTTPS model transport: the assistant client wraps its HTTP/1.1 connection in rustls with the Mozilla root store, so
+  hosted OpenAI-compatible endpoints work; local plain-HTTP runtimes are unchanged and certificates are always
+  validated.
+- API keys are encrypted at rest with Windows DPAPI before storage and decrypted only in memory.
 
 ## [0.7.0] - 2026-12-09
 

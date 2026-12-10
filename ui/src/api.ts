@@ -559,6 +559,90 @@ export interface IntelligenceOverview {
   limitations: string[];
 }
 
+export interface RuntimeImportPreview {
+  path: string;
+  name: string;
+  format: string;
+  fingerprint: string;
+  reuse: [number, string] | null;
+  traces: number;
+  spans: number;
+  services: string[];
+  observed_start: number | null;
+  observed_end: number | null;
+  rejected: number;
+  status: string;
+  source_revision: string | null;
+  indexed_revision: string | null;
+  diagnostics: ImportDiagnostic[];
+}
+
+export interface RuntimeOverviewView {
+  datasets: number;
+  traces: number;
+  spans: number;
+  services: string[];
+  error_spans: number;
+  mapped_spans: number;
+  unmapped_spans: number;
+  storage_bytes: number;
+  latest: RuntimeDataset | null;
+}
+
+export interface RuntimeConfigView {
+  path: string;
+  exists: boolean;
+  text: string;
+  valid: boolean;
+  error: string | null;
+  mappings: number;
+  services: number;
+}
+
+export interface RetentionPolicy {
+  max_age_days: number | null;
+  max_spans_per_dataset: number | null;
+  max_storage_bytes: number | null;
+  auto_prune: boolean;
+}
+
+export interface RetentionCandidate {
+  id: number;
+  name: string;
+  spans: number;
+  age_days: number;
+  reason: string;
+}
+
+export interface RetentionView {
+  policy: RetentionPolicy;
+  keep: number[];
+  remove: RetentionCandidate[];
+  spans_removed: number;
+  estimated_reclaim_bytes: number;
+  storage_bytes: number;
+  datasets: number;
+  spans: number;
+}
+
+export interface RetentionApplied {
+  removed: number[];
+  spans: number;
+}
+
+export interface ReceiverStatus {
+  running: boolean;
+  address: string | null;
+  port: number | null;
+  token: string | null;
+  requests: number;
+  accepted: number;
+  rejected: number;
+  spans: number;
+  last_status: string | null;
+  exporter: [string, string][];
+}
+
 export interface TestRunView {
   executable: string;
   arguments: string[];
@@ -782,6 +866,310 @@ export interface DriftView {
   policy_evaluated: boolean;
   frames: DriftFrame[];
   comparison: DriftComparison | null;
+  limitations: string[];
+}
+
+export interface ImportDiagnostic {
+  severity: string;
+  message: string;
+  context: string | null;
+}
+
+export interface RuntimeDataset {
+  id: number;
+  repository_id: number;
+  name: string;
+  import_source: string;
+  format: string;
+  fingerprint: string;
+  source_revision: string | null;
+  indexed_revision: string | null;
+  observed_start: number | null;
+  observed_end: number | null;
+  imported_at: string;
+  service_count: number;
+  trace_count: number;
+  span_count: number;
+  status: string;
+  diagnostics_json: string;
+}
+
+export interface RuntimeTrace {
+  dataset_id: number;
+  trace_id: string;
+  root_span_id: string | null;
+  start: number;
+  end: number;
+  duration: number;
+  root_service: string | null;
+  status: string;
+  span_count: number;
+}
+
+export interface RuntimeSpan {
+  dataset_id: number;
+  trace_id: string;
+  span_id: string;
+  parent_span_id: string | null;
+  name: string;
+  kind: string;
+  start: number;
+  end: number;
+  duration: number;
+  service: string | null;
+  operation: string | null;
+  status_code: string;
+  status_description: string | null;
+  resource_attributes_json: string;
+  scope_json: string;
+  attributes_json: string;
+  events_json: string;
+  links_json: string;
+}
+
+export interface RuntimeMapping {
+  id: number;
+  dataset_id: number;
+  repository_id: number;
+  span_id: string;
+  target_type: string;
+  target_id: string;
+  method: string;
+  confidence: string;
+  diagnostics: string;
+  source_path: string | null;
+  source_line: number | null;
+  source_function: string | null;
+  mapped_at: string;
+}
+
+export interface TraceFilter {
+  trace_id?: string | null;
+  service?: string | null;
+  operation?: string | null;
+  errors_only?: boolean;
+  min_duration?: number | null;
+  max_duration?: number | null;
+  start_after?: number | null;
+  start_before?: number | null;
+}
+
+export interface PagedRuntimeTraces {
+  traces: RuntimeTrace[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface RuntimeTraceView {
+  trace: RuntimeTrace;
+  spans: RuntimeSpan[];
+  mappings: RuntimeMapping[];
+}
+
+export interface RuntimeImportView {
+  dataset: RuntimeDataset;
+  skipped: boolean;
+  duplicate_of: number | null;
+  rejected: number;
+  diagnostics: ImportDiagnostic[];
+}
+
+export interface OperationDelta {
+  operation: string;
+  left_ns: number;
+  right_ns: number;
+  delta_ns: number;
+}
+
+export interface TraceComparison {
+  comparable: boolean;
+  reason: string | null;
+  left_trace_id: string;
+  right_trace_id: string;
+  left_duration: number;
+  right_duration: number;
+  duration_delta: number;
+  shared_operations: number;
+  left_only: string[];
+  right_only: string[];
+  slower: OperationDelta[];
+  faster: OperationDelta[];
+  new_error_spans: string[];
+  missing_error_spans: string[];
+  left_services: string[];
+  right_services: string[];
+}
+
+export interface RuntimeGraphNode {
+  id: string;
+  label: string;
+  kind: string;
+  service: string | null;
+  observed: number;
+  mapped: boolean;
+}
+
+export interface RuntimeGraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  kind: string;
+  observations: number;
+  first_seen: number | null;
+  last_seen: number | null;
+  dataset_id: number;
+}
+
+export interface RuntimeGraphSummary {
+  both: number;
+  observed_only: number;
+  static_only: number;
+  unresolved: number;
+}
+
+export interface RuntimeGraph {
+  nodes: RuntimeGraphNode[];
+  edges: RuntimeGraphEdge[];
+  summary: RuntimeGraphSummary;
+  window_start: number | null;
+  window_end: number | null;
+  services: string[];
+  truncated: boolean;
+  limitations: string[];
+}
+
+export interface RuntimeGraphFilter {
+  service?: string | null;
+  operation?: string | null;
+  min_observations?: number;
+  start_after?: number | null;
+  start_before?: number | null;
+  include_static?: boolean;
+  include_observed?: boolean;
+  include_service?: boolean;
+  resolved_only?: boolean;
+  focus?: string | null;
+  edge_limit?: number;
+}
+
+export interface PerformanceFilter {
+  service?: string | null;
+  operation?: string | null;
+  start_after?: number | null;
+  start_before?: number | null;
+  min_samples?: number;
+}
+
+export interface OperationStats {
+  service: string | null;
+  operation: string;
+  kind: string;
+  samples: number;
+  min_ns: number;
+  max_ns: number;
+  mean_ns: number;
+  median_ns: number;
+  p90_ns: number;
+  p95_ns: number;
+  errors: number;
+  error_rate: number;
+  insufficient: boolean;
+  inclusive_ns: number;
+  exclusive_ns: number;
+  trace_ids: string[];
+}
+
+export interface ServiceStats {
+  service: string;
+  samples: number;
+  median_ns: number;
+  p95_ns: number;
+  errors: number;
+  error_rate: number;
+  insufficient: boolean;
+}
+
+export interface TimelinePoint {
+  start: number;
+  samples: number;
+  median_ns: number;
+  errors: number;
+}
+
+export interface PerformanceView {
+  dataset_id: number;
+  spans: number;
+  traces: number;
+  services: number;
+  error_spans: number;
+  median_ns: number;
+  window_start: number | null;
+  window_end: number | null;
+  operations: OperationStats[];
+  service_stats: ServiceStats[];
+  timeline: TimelinePoint[];
+  latency_buckets: { start_ns: number; count: number }[];
+  min_samples: number;
+  inconsistent_spans: number;
+  limitations: string[];
+}
+
+export interface DatasetCompatibility {
+  comparable: boolean;
+  warnings: string[];
+  baseline_revision: string | null;
+  candidate_revision: string | null;
+  baseline_services: string[];
+  candidate_services: string[];
+  shared_services: string[];
+  baseline_window: [number, number] | null;
+  candidate_window: [number, number] | null;
+}
+
+export interface OperationRegression {
+  service: string | null;
+  operation: string;
+  baseline_samples: number;
+  candidate_samples: number;
+  baseline_median_ns: number;
+  candidate_median_ns: number;
+  baseline_p95_ns: number | null;
+  candidate_p95_ns: number | null;
+  median_delta_ns: number;
+  baseline_error_rate: number;
+  candidate_error_rate: number;
+  baseline_trace_ids: string[];
+  candidate_trace_ids: string[];
+  classification: string;
+}
+
+export interface BehaviourSummary {
+  latency_increased: number;
+  latency_decreased: number;
+  error_rate_increased: number;
+  newly_observed: number;
+  no_longer_observed: number;
+  insufficient: number;
+}
+
+export interface BehaviourComparison {
+  compatibility: DatasetCompatibility;
+  baseline_dataset_id: number;
+  candidate_dataset_id: number;
+  baseline_traces: number;
+  candidate_traces: number;
+  baseline_spans: number;
+  candidate_spans: number;
+  baseline_median_ns: number;
+  candidate_median_ns: number;
+  baseline_error_rate: number;
+  candidate_error_rate: number;
+  newly_observed: string[];
+  no_longer_observed: string[];
+  operations: OperationRegression[];
+  summary: BehaviourSummary;
+  min_samples: number;
   limitations: string[];
 }
 
@@ -1359,6 +1747,78 @@ export const api = {
       question,
       contextKind,
       contextSubject,
+    }),
+  runtimeDatasets: (repositoryId: number) =>
+    invoke<RuntimeDataset[]>("runtime_datasets", { repositoryId }),
+  runtimeOverview: (repositoryId: number) =>
+    invoke<RuntimeOverviewView>("runtime_overview", { repositoryId }),
+  exportRuntimeDataset: (datasetId: number, includeAttributes: boolean, traceLimit: number) =>
+    invoke<string>("export_runtime_dataset", {
+      datasetId,
+      includeAttributes,
+      traceLimit,
+    }),
+  renameRuntimeDataset: (id: number, name: string) =>
+    invoke<boolean>("rename_runtime_dataset", { id, name }),
+  deleteRuntimeDataset: (id: number) => invoke<boolean>("delete_runtime_dataset", { id }),
+  reassignRuntimeDataset: (id: number, repositoryId: number) =>
+    invoke<boolean>("reassign_runtime_dataset", { id, repositoryId }),
+  runtimeConfig: (repositoryId: number) =>
+    invoke<RuntimeConfigView>("runtime_config", { repositoryId }),
+  saveRuntimeConfig: (repositoryId: number, text: string) =>
+    invoke<RuntimeConfigView>("save_runtime_config", { repositoryId, text }),
+  runtimeRetention: (repositoryId: number) =>
+    invoke<RetentionView>("runtime_retention", { repositoryId }),
+  saveRuntimeRetention: (repositoryId: number, policy: RetentionPolicy) =>
+    invoke<RetentionView>("save_runtime_retention", { repositoryId, policy }),
+  applyRuntimeRetention: (repositoryId: number) =>
+    invoke<RetentionApplied>("apply_runtime_retention", { repositoryId }),
+  startRuntimeReceiver: (repositoryId: number, port: number | null) =>
+    invoke<ReceiverStatus>("start_runtime_receiver", { repositoryId, port }),
+  stopRuntimeReceiver: () => invoke<ReceiverStatus>("stop_runtime_receiver"),
+  runtimeReceiverStatus: () => invoke<ReceiverStatus>("runtime_receiver_status"),
+  importRuntimeTraces: (
+    repositoryId: number,
+    path: string,
+    name: string | null,
+    duplicate: string | null,
+  ) =>
+    invoke<RuntimeImportView>("import_runtime_traces", {
+      repositoryId,
+      path,
+      name,
+      duplicate,
+    }),
+  previewRuntimeImport: (repositoryId: number, path: string) =>
+    invoke<RuntimeImportPreview>("preview_runtime_import", { repositoryId, path }),
+  queryRuntimeTraces: (
+    datasetId: number,
+    filter: TraceFilter,
+    limit: number,
+    offset: number,
+  ) =>
+    invoke<PagedRuntimeTraces>("query_runtime_traces", { datasetId, filter, limit, offset }),
+  runtimeTrace: (datasetId: number, traceId: string) =>
+    invoke<RuntimeTraceView | null>("runtime_trace", { datasetId, traceId }),
+  runtimeTraceServices: (datasetId: number) =>
+    invoke<string[]>("runtime_trace_services", { datasetId }),
+  compareRuntimeTraces: (datasetId: number, left: string, right: string) =>
+    invoke<TraceComparison>("compare_runtime_traces", { datasetId, left, right }),
+  queryRuntimeGraph: (repositoryId: number, datasetId: number, filter: RuntimeGraphFilter) =>
+    invoke<RuntimeGraph>("query_runtime_graph", { repositoryId, datasetId, filter }),
+  queryRuntimePerformance: (datasetId: number, filter: PerformanceFilter) =>
+    invoke<PerformanceView>("query_runtime_performance", { datasetId, filter }),
+  compareRuntimeBehaviour: (
+    repositoryId: number,
+    baselineId: number,
+    candidateId: number,
+    minSamples: number,
+  ) =>
+    invoke<BehaviourComparison>("compare_runtime_behaviour", {
+      repositoryId,
+      baselineId,
+      candidateId,
+      minSamples,
     }),
   investigations: (repositoryId: number, kind: string | null) =>
     invoke<InvestigationSummary[]>("investigations", { repositoryId, kind }),

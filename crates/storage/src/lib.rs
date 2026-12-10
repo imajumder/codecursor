@@ -5,6 +5,8 @@
 //! SQLite directly.
 
 pub mod read;
+pub mod runtime;
+pub mod runtime_schema;
 pub mod schema;
 pub mod search;
 pub mod settings;

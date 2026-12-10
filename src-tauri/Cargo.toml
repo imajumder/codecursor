@@ -1,6 +1,6 @@
 [package]
 name = "codecursor-desktop"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 description = "CodeCursor desktop application shell"
 license = "MIT OR Apache-2.0"
@@ -21,6 +21,7 @@ codecursor-core = { path = "../crates/core" }
 codecursor-indexer = { path = "../crates/indexer" }
 codecursor-scanner = { path = "../crates/scanner" }
 codecursor-storage = { path = "../crates/storage" }
+codecursor-runtime = { path = "../crates/runtime" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }

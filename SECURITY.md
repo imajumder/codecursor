@@ -31,11 +31,11 @@ edge, so the graph cannot claim a relationship the resolver did not establish.
 
 ## Known limitations
 
-1. **No TLS.** The assistant transport speaks HTTP/1.1 with no TLS stack, and `https://` base URLs are rejected with an
-   explicit error rather than silently downgraded. Use a local runtime or a same-host HTTP proxy.
-2. **API keys at rest.** A provider key is stored in the local SQLite database in the settings table. The database is
-   protected only by the file system permissions of your user profile. Prefer a local runtime, or an unauthenticated
-   local proxy, if that is not acceptable for your key.
+1. **TLS.** The assistant transport uses rustls with the Mozilla root store for `https://` endpoints and plain HTTP
+   for local runtimes. Certificates are always validated; there is no insecure mode or certificate-bypass option.
+2. **API keys at rest.** On Windows a provider key is encrypted with DPAPI (bound to the current user account) before
+   it is stored in the settings table, and decrypted only in memory. Other platforms store it as provided, protected
+   by the file system permissions of your user profile.
 3. **Prompt content.** When a provider is enabled, the context bundle (file paths, symbol names, imports, findings) is
    sent to that provider. Do not enable a remote provider for a repository whose paths or contents are confidential.
 4. **No code signing.** Release artifacts are not code signed, so Windows SmartScreen may warn on first run. Verify the

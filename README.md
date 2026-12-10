@@ -48,6 +48,7 @@ numbers you see in the UI are the numbers the analysers computed.
 | Data Flow | Static detection of Express/Fastify routes, FastAPI/Flask decorators and fetch/axios client references, with literal client-to-endpoint matching |
 | Architecture drift | Metric timeline and frame comparison over the stored time-lapse: edge deltas, new and removed cycles, new and resolved policy violations |
 | Investigation workspaces | Change Radar, Incident Mode, Data Flow, Architecture Drift, Code Archaeology and Test Intelligence screens; saved investigations with stable evidence references; AI investigations grounded in every module and citing only validated evidence |
+| Runtime Intelligence | OTLP/HTTP JSON trace import (file or optional loopback receiver) into a separate runtime database, source correlation from OpenTelemetry code attributes, Trace Explorer, Execution Graph (static vs observed), Performance Intelligence, Behaviour Changes and Runtime Datasets |
 | Interface languages | English and Hindi resources behind one key lookup, switchable in Settings |
 | AI assistant | Answers grounded in a context bundle built from the index; uses a configured model provider or answers from the index alone and says which |
 
@@ -158,9 +159,8 @@ These are properties of the current build, documented instead of hidden:
    follow are reported with `partial` or `syntax errors` parse status and a diagnostic, never with invented symbols.
 2. **No native file system watcher.** Change detection on disk polls file metadata; the index is refreshed when a run
    is started.
-3. **Plain HTTP model transport.** The HTTP client speaks HTTP/1.1 without a TLS stack, so `https://` base URLs are
-   rejected with an explicit `TlsUnsupported` error. Local runtimes (Ollama, LM Studio, llama.cpp, vLLM) work over
-   HTTP; hosted endpoints need a local HTTP proxy.
+3. **Model transport.** `https://` endpoints use rustls with the Mozilla root store; local runtimes (Ollama, LM
+   Studio, llama.cpp, vLLM) work over plain HTTP. Certificates are always validated - there is no insecure mode.
 4. **Storage engine.** Persistence talks to the SQLite library shipped with Windows (`winsqlite3.dll`), including FTS5,
    through a small FFI layer.
 5. **Git history needs the git executable.** CodeCursor runs `git` with a fixed argument list and never modifies the

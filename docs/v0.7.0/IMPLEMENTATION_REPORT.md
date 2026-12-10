@@ -43,7 +43,8 @@ Last verified: 2026-12-10, Windows x64, Rust 1.100.1 (MSVC), Node 24, offline bu
 - Data Flow: file-level adapters only; no service -> repository -> database chain (no parser evidence).
 - Code Archaeology: file-level history; symbol-level tracking across revisions is not implemented.
 - Test Intelligence: file-level test-to-source mapping; per-test line attribution is not derivable from aggregate reports.
-- AI layer: remote HTTPS transport is not supported (no TLS crate offline).
+- AI layer: HTTPS transport is implemented with rustls; a live HTTPS round trip was verified once with an ignored
+  network test.
 - Universal inspector: adopted in all screens with a selected-entity panel; not every screen has such a panel.
 
 ## 3. Features deferred
@@ -111,9 +112,9 @@ the tree but not yet in an installer; a rebuild is required to ship it.
 
 ## 13. Known limitations
 
-See `KNOWN_LIMITATIONS.md`: no HTTPS model transport, no frontend test runner, structural parsing, polling instead
-of a native watcher, aggregate coverage cannot attribute tests, file-level archaeology and test mapping, Data Flow
-limited to literal framework syntax.
+See `KNOWN_LIMITATIONS.md`: no frontend test runner, structural parsing, polling instead of a native watcher,
+aggregate coverage cannot attribute tests, file-level archaeology and test mapping, Data Flow limited to literal
+framework syntax.
 
 ## 14. Artifact paths
 

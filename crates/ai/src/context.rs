@@ -234,7 +234,7 @@ Interpretation
 Recommendations
 Unknown information
 
-Keep verified findings separate from interpretation and recommendations. Never present a hypothesis as a confirmed cause."#;
+Keep verified findings separate from interpretation and recommendations. Label each repository-specific statement as VERIFIED, CORRELATION, HYPOTHESIS, RECOMMENDATION or UNKNOWN. Never present a hypothesis as a confirmed cause and never declare a root cause."#;
 
 /// Build the chat messages sent to a provider.
 pub fn build_prompt(question: &str, bundle: &ContextBundle) -> Vec<ChatMessage> {
@@ -251,6 +251,18 @@ pub fn fallback_answer(question: &str, bundle: &ContextBundle) -> String {
     let lower = question.to_lowercase();
     let note = "\n\n(Answered from the index without a language model.)";
     let mut out = String::new();
+
+    // The investigation evidence leads: it is the reason the question was asked.
+    if let Some(investigation) = &bundle.investigation {
+        out.push_str(&format!(
+            "Investigation context ({}): {}\n",
+            investigation.kind, investigation.summary
+        ));
+        for entry in investigation.notes.iter().take(10) {
+            out.push_str(&format!("- {entry}\n"));
+        }
+        out.push('\n');
+    }
 
     let wants_cycles = lower.contains("cycle") || lower.contains("circular");
     let wants_impact = lower.contains("impact") || lower.contains("depend");
@@ -492,8 +504,24 @@ mod tests {
         );
         assert!(messages[0].content.contains("Verified findings"));
         assert!(messages[0].content.contains("Unknown information"));
+        assert!(messages[0].content.contains("CORRELATION"));
+        assert!(messages[0].content.contains("never declare a root cause"));
         assert!(messages[1].content.contains("Which files are risky?"));
         assert!(messages[1].content.contains("Repository: demo"));
+    }
+
+    #[test]
+    fn the_fallback_uses_the_investigation_context() {
+        let mut bundle = bundle();
+        bundle.investigation = Some(ContextInvestigation {
+            kind: "runtime_trace".to_string(),
+            subject: Some("1:abc".to_string()),
+            summary: "Trace abc has 2 spans.".to_string(),
+            notes: vec!["checkout GET /checkout 12.0 ms ok".to_string()],
+        });
+        let answer = fallback_answer("what is slow?", &bundle);
+        assert!(answer.contains("Trace abc has 2 spans."));
+        assert!(answer.contains("checkout GET /checkout"));
     }
 
     #[test]

@@ -11,6 +11,12 @@ export type ViewId =
   | "incident"
   | "tests"
   | "investigations"
+  | "runtime"
+  | "execution"
+  | "performance"
+  | "behaviour"
+  | "runtimeOverview"
+  | "runtimeDatasets"
   | "flow"
   | "drift"
   | "archaeology"
@@ -49,6 +55,12 @@ const VIEW_IDS: ViewId[] = [
   "incident",
   "tests",
   "investigations",
+  "runtime",
+  "execution",
+  "performance",
+  "behaviour",
+  "runtimeOverview",
+  "runtimeDatasets",
   "flow",
   "drift",
   "archaeology",
@@ -128,6 +140,10 @@ interface AppState {
   explorerParseStatus: string | null;
   /// A question handed to the assistant by another screen, consumed on open.
   assistantPrompt: AssistantPrompt | null;
+  /// Dataset preselected as the Behaviour Changes baseline by another screen.
+  behaviourBaseline: number | null;
+  /// Runtime evidence to open: a dataset and optionally one of its traces.
+  runtimeRequest: { datasetId: number; traceId: string | null } | null;
   setRepository: (repositoryId: number | null) => void;
   setView: (view: ViewId) => void;
   selectFile: (path: string | null, line?: number | null) => void;
@@ -142,6 +158,9 @@ interface AppState {
   setExplorerParseStatus: (status: string | null) => void;
   askAssistant: (question: string, kind?: string | null, subject?: string | null) => void;
   clearAssistantPrompt: () => void;
+  setBehaviourBaseline: (id: number | null) => void;
+  openRuntime: (request: { datasetId: number; traceId: string | null }) => void;
+  clearRuntimeRequest: () => void;
 }
 
 export const useApp = create<AppState>((set, get) => ({
@@ -158,6 +177,8 @@ export const useApp = create<AppState>((set, get) => ({
   explorerLanguage: null,
   explorerParseStatus: null,
   assistantPrompt: null,
+  behaviourBaseline: null,
+  runtimeRequest: null,
   setRepository: (repositoryId) => {
     if (repositoryId === null) {
       writeStorage(REPOSITORY_KEY, "");
@@ -207,4 +228,10 @@ export const useApp = create<AppState>((set, get) => ({
     set({ assistantPrompt: { question, kind, subject } });
   },
   clearAssistantPrompt: () => set({ assistantPrompt: null }),
+  setBehaviourBaseline: (id) => set({ behaviourBaseline: id }),
+  openRuntime: (request) => {
+    get().setView("runtime");
+    set({ runtimeRequest: request });
+  },
+  clearRuntimeRequest: () => set({ runtimeRequest: null }),
 }));

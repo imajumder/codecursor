@@ -37,7 +37,7 @@ The checkout is the 0.6.0 release (`628bca3`, tagged `v0.6.0`) plus uncommitted 
 - **Cross-crate imports classified as external**: still reproducible; deferred. It needs workspace crate
   names in the resolver and would touch every resolution status.
 - **Polling instead of a native watcher**: unchanged by design; the masterplan does not make it mandatory.
-- **HTTPS AI transport**: unchanged; no TLS crate is available offline, and no insecure substitute was added.
+- **HTTPS AI transport**: implemented with rustls and webpki-roots (both cached locally); the ring provider is used with a documented deprecation allow, and certificates are always validated.
 - **Docs Hindi localisation**: content stays English by design; chrome is translated.
 
 ## Phase checklist

@@ -3,6 +3,7 @@
 //! module cannot run, that is reported as a note instead of an invented one.
 
 use codecursor_ai::ContextInvestigation;
+use codecursor_runtime::{PerformanceFilter, RuntimeGraphFilter};
 
 use crate::{AppService, Result};
 
@@ -16,6 +17,16 @@ fn bounded(notes: Vec<String>) -> Vec<String> {
         .take(MAX_NOTES)
         .map(|note| note.chars().take(MAX_NOTE_CHARS).collect())
         .collect()
+}
+
+/// `dataset_id:rest`.
+fn parse_pair(subject: Option<&str>) -> Option<(i64, String)> {
+    let (id, rest) = subject?.split_once(':')?;
+    Some((id.parse().ok()?, rest.to_string()))
+}
+
+fn millis(ns: u64) -> String {
+    format!("{:.1} ms", ns as f64 / 1_000_000.0)
 }
 
 fn unavailable(
@@ -315,6 +326,217 @@ impl AppService {
                 },
                 Err(error) => unavailable(kind, None, error),
             },
+            "runtime_trace" | "runtime_span" => {
+                let Some((dataset_id, rest)) = parse_pair(subject) else {
+                    return Ok(Some(unavailable(kind, subject, "expected `dataset_id:trace_id`")));
+                };
+                let (trace_id, span_id) = match rest.split_once(':') {
+                    Some((trace, span)) => (trace.to_string(), Some(span.to_string())),
+                    None => (rest.clone(), None),
+                };
+                match self.runtime_trace(dataset_id, &trace_id) {
+                    Ok(Some(view)) => {
+                        let services: std::collections::BTreeSet<&str> = view
+                            .spans
+                            .iter()
+                            .filter_map(|span| span.service.as_deref())
+                            .collect();
+                        let selected = span_id
+                            .as_deref()
+                            .and_then(|id| view.spans.iter().find(|span| span.span_id == id));
+                        let mut notes: Vec<String> = Vec::new();
+                        if let Some(span) = selected {
+                            notes.push(format!(
+                                "selected span {} `{}` {} kind {} status {}",
+                                span.span_id,
+                                span.name,
+                                millis(span.duration),
+                                span.kind,
+                                span.status_code
+                            ));
+                            if let Some(mapping) = view
+                                .mappings
+                                .iter()
+                                .find(|mapping| mapping.span_id == span.span_id)
+                            {
+                                notes.push(format!(
+                                    "mapping {} ({}) {}",
+                                    mapping.confidence,
+                                    mapping.method,
+                                    mapping
+                                        .source_path
+                                        .as_ref()
+                                        .map(|path| format!(
+                                            "{path}:{}",
+                                            mapping.source_line.unwrap_or(0)
+                                        ))
+                                        .unwrap_or_else(|| "no source path".to_string())
+                                ));
+                            }
+                        }
+                        for span in view.spans.iter().take(10) {
+                            notes.push(format!(
+                                "{} `{}` {} {}",
+                                span.service.as_deref().unwrap_or("unknown_service"),
+                                span.name,
+                                millis(span.duration),
+                                span.status_code
+                            ));
+                        }
+                        for mapping in view.mappings.iter().take(10) {
+                            if let Some(path) = &mapping.source_path {
+                                notes.push(format!(
+                                    "source {}:{} ({})",
+                                    path,
+                                    mapping.source_line.unwrap_or(0),
+                                    mapping.confidence
+                                ));
+                            }
+                        }
+                        ContextInvestigation {
+                            kind: kind.to_string(),
+                            subject: subject.map(str::to_string),
+                            summary: format!(
+                                "Trace {} in dataset #{}: {} span(s), {}, status {}, services {}.",
+                                trace_id,
+                                dataset_id,
+                                view.spans.len(),
+                                millis(view.trace.duration),
+                                view.trace.status,
+                                services.into_iter().collect::<Vec<_>>().join(", ")
+                            ),
+                            notes: bounded(notes),
+                        }
+                    }
+                    Ok(None) => unavailable(kind, subject, "no such trace in this dataset"),
+                    Err(error) => unavailable(kind, subject, error),
+                }
+            }
+            "runtime_performance" => {
+                let Some((dataset_id, _)) = parse_pair(subject) else {
+                    return Ok(Some(unavailable(kind, subject, "expected `dataset_id:operation`")));
+                };
+                match self.query_runtime_performance(dataset_id, &PerformanceFilter::default()) {
+                    Ok(view) => ContextInvestigation {
+                        kind: kind.to_string(),
+                        subject: subject.map(str::to_string),
+                        summary: format!(
+                            "Performance of dataset #{}: {} span(s), {} trace(s), {} service(s), {} error span(s), median {}.",
+                            dataset_id,
+                            view.spans,
+                            view.traces,
+                            view.services,
+                            view.error_spans,
+                            millis(view.median_ns)
+                        ),
+                        notes: bounded(
+                            view.operations
+                                .iter()
+                                .take(8)
+                                .map(|entry| {
+                                    format!(
+                                        "{} `{}`: {} samples, median {} p95 {} errors {}",
+                                        entry.service.as_deref().unwrap_or("unknown_service"),
+                                        entry.operation,
+                                        entry.samples,
+                                        millis(entry.median_ns),
+                                        millis(entry.p95_ns),
+                                        entry.error_rate
+                                    )
+                                })
+                                .collect(),
+                        ),
+                    },
+                    Err(error) => unavailable(kind, subject, error),
+                }
+            }
+            "runtime_graph" => {
+                let Some((dataset_id, _)) = parse_pair(subject) else {
+                    return Ok(Some(unavailable(kind, subject, "expected `dataset_id`")));
+                };
+                match self.query_runtime_graph(
+                    repository_id,
+                    dataset_id,
+                    &RuntimeGraphFilter::default(),
+                ) {
+                    Ok(view) => ContextInvestigation {
+                        kind: kind.to_string(),
+                        subject: subject.map(str::to_string),
+                        summary: format!(
+                            "Execution graph of dataset #{}: {} node(s), {} edge(s); both {}, observed only {}, static only {}, unresolved {}.",
+                            dataset_id,
+                            view.nodes.len(),
+                            view.edges.len(),
+                            view.summary.both,
+                            view.summary.observed_only,
+                            view.summary.static_only,
+                            view.summary.unresolved
+                        ),
+                        notes: bounded(
+                            view.edges
+                                .iter()
+                                .take(10)
+                                .map(|edge| {
+                                    format!(
+                                        "{} {} -> {} ({} observation(s))",
+                                        edge.kind, edge.source, edge.target, edge.observations
+                                    )
+                                })
+                                .collect(),
+                        ),
+                    },
+                    Err(error) => unavailable(kind, subject, error),
+                }
+            }
+            "runtime_behaviour" => {
+                let Some((baseline, candidate)) = parse_pair(subject) else {
+                    return Ok(Some(unavailable(
+                        kind,
+                        subject,
+                        "expected `baseline_dataset_id:candidate_dataset_id`",
+                    )));
+                };
+                match self.compare_runtime_behaviour(
+                    repository_id,
+                    baseline,
+                    candidate.parse().unwrap_or(0),
+                    20,
+                ) {
+                    Ok(view) => ContextInvestigation {
+                        kind: kind.to_string(),
+                        subject: subject.map(str::to_string),
+                        summary: format!(
+                            "Behaviour comparison: comparable {}, latency increased {}, latency decreased {}, error rate increased {}, newly observed operations {}, no longer observed {}.",
+                            view.compatibility.comparable,
+                            view.summary.latency_increased,
+                            view.summary.latency_decreased,
+                            view.summary.error_rate_increased,
+                            view.summary.newly_observed,
+                            view.summary.no_longer_observed
+                        ),
+                        notes: bounded(
+                            view.operations
+                                .iter()
+                                .filter(|entry| entry.classification != "UNCHANGED")
+                                .take(10)
+                                .map(|entry| {
+                                    format!(
+                                        "{} `{}`: {} (median {} -> {}, errors {} -> {})",
+                                        entry.classification,
+                                        entry.operation,
+                                        entry.service.as_deref().unwrap_or("unknown_service"),
+                                        millis(entry.baseline_median_ns),
+                                        millis(entry.candidate_median_ns),
+                                        entry.baseline_error_rate,
+                                        entry.candidate_error_rate
+                                    )
+                                })
+                                .collect(),
+                        ),
+                    },
+                    Err(error) => unavailable(kind, subject, error),
+                }
+            }
             _ => return Ok(None),
         };
         Ok(Some(context))

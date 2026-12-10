@@ -12,6 +12,7 @@ members = [
     "crates/gitintel",
     "crates/quality",
     "crates/architecture",
+    "crates/runtime",
     "crates/indexer",
     "crates/ai",
     "crates/app",
@@ -19,7 +20,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
@@ -35,6 +36,7 @@ codecursor-search = { path = "crates/search" }
 codecursor-gitintel = { path = "crates/gitintel" }
 codecursor-quality = { path = "crates/quality" }
 codecursor-architecture = { path = "crates/architecture" }
+codecursor-runtime = { path = "crates/runtime" }
 codecursor-indexer = { path = "crates/indexer" }
 codecursor-ai = { path = "crates/ai" }
 codecursor-app = { path = "crates/app" }

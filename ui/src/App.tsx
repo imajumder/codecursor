@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   AlertTriangle,
+  ArrowLeftRight,
+  BarChart3,
   Binary,
   BookOpen,
   Bot,
@@ -26,9 +28,11 @@ import {
   Scale,
   Search,
   Settings as SettingsIcon,
+  Share2,
   ShieldCheck,
   Square,
   Sun,
+  Timer,
   Users,
   Waypoints,
   X,
@@ -50,6 +54,12 @@ import Drift from "./views/Drift";
 import Archaeology from "./views/Archaeology";
 import TestIntelligence from "./views/TestIntelligence";
 import Investigations from "./views/Investigations";
+import TraceExplorer from "./views/TraceExplorer";
+import ExecutionGraph from "./views/ExecutionGraph";
+import Performance from "./views/Performance";
+import BehaviourChanges from "./views/BehaviourChanges";
+import RuntimeOverview from "./views/RuntimeOverview";
+import RuntimeDatasets from "./views/RuntimeDatasets";
 import Explorer from "./views/Explorer";
 import SearchView from "./views/SearchView";
 import Impact from "./views/Impact";
@@ -93,6 +103,17 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "incident", labelKey: "nav.incident", icon: AlertTriangle },
       { id: "tests", labelKey: "nav.tests", icon: FlaskConical },
       { id: "investigations", labelKey: "nav.investigations", icon: FolderOpen },
+    ],
+  },
+  {
+    labelKey: "nav.runtime",
+    items: [
+      { id: "runtimeOverview", labelKey: "nav.runtimeOverview", icon: LayoutDashboard },
+      { id: "runtime", labelKey: "nav.traceExplorer", icon: Timer },
+      { id: "execution", labelKey: "nav.executionGraph", icon: Share2 },
+      { id: "performance", labelKey: "nav.performance", icon: BarChart3 },
+      { id: "behaviour", labelKey: "nav.behaviour", icon: ArrowLeftRight },
+      { id: "runtimeDatasets", labelKey: "nav.runtimeDatasets", icon: FolderOpen },
     ],
   },
   {
@@ -143,6 +164,18 @@ const TITLES: Record<ViewId, { titleKey: string; hintKey: string }> = {
     hintKey: "view.investigations.hint",
   },
   flow: { titleKey: "view.flow.title", hintKey: "view.flow.hint" },
+  runtime: { titleKey: "view.runtime.title", hintKey: "view.runtime.hint" },
+  execution: { titleKey: "view.executionGraph.title", hintKey: "view.executionGraph.hint" },
+  performance: { titleKey: "view.performance.title", hintKey: "view.performance.hint" },
+  behaviour: { titleKey: "view.behaviour.title", hintKey: "view.behaviour.hint" },
+  runtimeOverview: {
+    titleKey: "view.runtimeOverview.title",
+    hintKey: "view.runtimeOverview.hint",
+  },
+  runtimeDatasets: {
+    titleKey: "view.runtimeDatasets.title",
+    hintKey: "view.runtimeDatasets.hint",
+  },
   drift: { titleKey: "view.drift.title", hintKey: "view.drift.hint" },
   archaeology: { titleKey: "view.archaeology.title", hintKey: "view.archaeology.hint" },
   history: { titleKey: "view.history.title", hintKey: "view.history.hint" },
@@ -889,6 +922,18 @@ function RepositoryView({ view }: { view: ViewId }) {
       return <Investigations repositoryId={repositoryId} />;
     case "flow":
       return <DataFlow repositoryId={repositoryId} />;
+    case "runtime":
+      return <TraceExplorer repositoryId={repositoryId} />;
+    case "execution":
+      return <ExecutionGraph repositoryId={repositoryId} />;
+    case "performance":
+      return <Performance repositoryId={repositoryId} />;
+    case "behaviour":
+      return <BehaviourChanges repositoryId={repositoryId} />;
+    case "runtimeOverview":
+      return <RuntimeOverview repositoryId={repositoryId} />;
+    case "runtimeDatasets":
+      return <RuntimeDatasets repositoryId={repositoryId} />;
     case "drift":
       return <Drift repositoryId={repositoryId} />;
     case "archaeology":

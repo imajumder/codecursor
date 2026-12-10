@@ -21,7 +21,6 @@
 
 - Parsing is structural, not a compiler front end.
 - No native filesystem watcher: polling only.
-- AI transport is plain HTTP only; HTTPS is rejected explicitly.
 - Documentation content is English; the chrome is English and Hindi.
 - Aggregate coverage reports cannot identify which individual test covered a line.
 - Data Flow recognises only literal Express/Fastify/FastAPI/Flask routes and fetch/axios references.
